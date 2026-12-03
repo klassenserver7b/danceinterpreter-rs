@@ -7,11 +7,11 @@ use crate::dataloading::songinfo::SongInfo;
 use percent_encoding::percent_decode_str;
 use url::Url;
 
+const MAX_DEPTH: usize = 4;
+const MAX_ENTRIES: usize = 4096;
+
 /// Result of loading a m3u: the songs whose tags could be read plus every
-/// skipped entry with its reason. Entries can legitimately be unreadable —
-/// audio outside a flatpak sandbox grant, absolute paths pointing elsewhere
-/// — and silently dropping them made empty playlists look like successful
-/// loads, so they are reported instead.
+/// skipped entry with its reason.
 #[derive(Debug, Default)]
 pub struct PlaylistLoad {
     pub songs: Vec<SongInfo>,
@@ -21,32 +21,25 @@ pub struct PlaylistLoad {
 /// One playlist entry that could not be turned into a song.
 #[derive(Debug)]
 pub struct SkippedEntry {
-    /// The entry as written in the m3u (after percent-decoding).
+    /// percent-decoding entry.
     pub entry: String,
-    /// The path the entry resolved to.
     pub path: PathBuf,
     pub reason: SkipReason,
 }
 
-/// Why an entry was skipped.
 #[derive(Debug)]
 pub enum SkipReason {
-    /// The resolved path does not exist or is not accessible — typically an
-    /// entry pointing outside a flatpak sandbox grant.
     Inaccessible,
-    /// The file exists but no ID3 tag could be read from it.
     Unreadable(String),
 }
 
 impl PlaylistLoad {
-    /// Entries the playlist declares in total (loaded + skipped).
     pub const fn total(&self) -> usize {
         self.songs.len() + self.skipped.len()
     }
 }
 
 impl SkipReason {
-    /// Short human-readable cause for logs and toasts.
     pub fn describe(&self) -> String {
         match self {
             Self::Inaccessible => "not accessible".to_string(),
@@ -82,9 +75,8 @@ pub fn load_tag_data_from_m3u(path: &Path) -> io::Result<PlaylistLoad> {
 }
 
 /// Reads the m3u at `path` and resolves every entry against the m3u's
-/// directory (`file://` URIs and percent-encoded names supported). Returns
-/// all entries — accessibility is checked by the caller so it can be
-/// reported per entry.
+/// directory (`file://` URIs and percent-encoded names supported).
+/// Returns all entries found (not validated)
 fn load_m3u_entries(path: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     let m3u_content = std::fs::read_to_string(path)?;
     // `parent()` is `None` for paths without a directory component; entries
@@ -101,21 +93,14 @@ fn load_m3u_entries(path: &Path) -> io::Result<Vec<(String, PathBuf)>> {
         .collect())
 }
 
-/// Finds playlists (`.m3u`, `.m3u8`) under `root`, sorted by path. Inside a
-/// flatpak sandbox `root` is the folder granted through the document
-/// portal — its fuse view exposes the whole subtree, so discovery works
-/// like on a regular filesystem. The walk is bounded (depth and entry
-/// budget) and skips hidden directories.
-pub fn discover_playlists(root: &Path) -> Vec<PathBuf> {
-    const MAX_DEPTH: usize = 4;
-    const MAX_ENTRIES: usize = 4096;
-
+/// Finds playlists (`.m3u`, `.m3u8`) under `root`, sorted by path.
+/// The walk is bounded (depth and entry budget) and skips hidden directories.
+pub fn discover_playlists(root: impl AsRef<Path>) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    let mut queue = VecDeque::new();
-    queue.push_back((root.to_path_buf(), 0_usize));
+    let mut queue = VecDeque::from([(root.as_ref().to_path_buf(), 0_usize)]);
     let mut visited = 0_usize;
 
-    while let Some((dir, depth)) = queue.pop_front() {
+    'walk: while let Some((dir, depth)) = queue.pop_front() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -123,30 +108,38 @@ pub fn discover_playlists(root: &Path) -> Vec<PathBuf> {
         for entry in entries.flatten() {
             visited += 1;
             if visited > MAX_ENTRIES {
-                return found;
+                break 'walk; // still falls through to the sort below
             }
 
-            let path = entry.path();
             let Ok(file_type) = entry.file_type() else {
                 continue;
             };
 
             if file_type.is_dir() {
-                let hidden = entry.file_name().to_string_lossy().starts_with('.');
-                if depth < MAX_DEPTH && !hidden {
-                    queue.push_back((path, depth + 1));
+                if depth < MAX_DEPTH && !is_hidden(&entry) {
+                    queue.push_back((entry.path(), depth + 1));
                 }
-            } else if matches!(
-                path.extension().and_then(|ext| ext.to_str()),
-                Some("m3u" | "m3u8")
-            ) {
-                found.push(path);
+            } else {
+                let path = entry.path();
+                if is_playlist(&path) {
+                    found.push(path);
+                }
             }
         }
     }
 
-    found.sort();
+    found.sort_unstable();
     found
+}
+
+fn is_playlist(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("m3u") || ext.eq_ignore_ascii_case("m3u8"))
+}
+
+fn is_hidden(entry: &std::fs::DirEntry) -> bool {
+    entry.file_name().as_encoded_bytes().first() == Some(&b'.')
 }
 
 fn parse_file_uri(uri: &str) -> Option<PathBuf> {
