@@ -39,9 +39,6 @@ pub fn build(config_window: &ConfigWindow) -> Element<'_, Message> {
         Message::FocusSongWindow,
     );
 
-    // The icon mirrors the nav toggle: a plain panel while collapsed, and
-    // while the rail is expanded the close glyph — same panel, arrow exactly
-    // reversed, pointing in the collapse direction.
     let rail_toggle = icon_button_tooltip(
         if config_window.rail_open() {
             "right_panel_close"

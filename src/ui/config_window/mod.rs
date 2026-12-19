@@ -43,8 +43,7 @@ pub enum View {
     Statics,
 }
 
-/// Which field of a playlist row is being inline-edited (double-click to
-/// enter, Enter/Escape or editing another field to leave).
+/// Which field of a playlist row is being inline-edited
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditField {
     Title,
@@ -53,8 +52,7 @@ pub enum EditField {
 }
 
 /// A song's editable field values as they were before its inline editing
-/// session began. Escape restores them, rolling the whole session back —
-/// including drafts that were auto-committed when switching fields.
+/// session began.
 #[derive(Debug, Clone)]
 pub struct EditSnapshot {
     pub title: String,
@@ -102,7 +100,6 @@ impl Toast {
     }
 }
 
-/// Slide/expand duration shared by the nav sidebar and info rail.
 pub const SLIDE_DURATION: Duration = Duration::from_millis(140);
 
 pub struct ConfigWindow {
@@ -117,7 +114,6 @@ pub struct ConfigWindow {
     pub nav_anim: Animation<bool>,
     pub rail_anim: Animation<bool>,
 
-    /// Server-address presets and canvas caches of the Traktor card.
     pub traktor_address_presets: suggestion_text_input::State<String>,
     pub traktor_power_cache: iced::widget::canvas::Cache,
     pub traktor_restart_cache: iced::widget::canvas::Cache,
@@ -133,17 +129,15 @@ pub struct ConfigWindow {
     pub editing: Option<(usize, EditField)>,
 
     /// The static whose name is open for inline editing, if any (the entry's
-    /// key). Shares the draft string with the playlist editor — the two are
+    /// key). Shares the draft string with the playlist editor - the two are
     /// never active at the same time.
     pub static_editing: Option<String>,
 
-    /// Buffer for the inline editor: keystrokes land here and are only
-    /// committed to the song on Enter or click-away (Escape rolls back).
+    /// Buffer for the inline editor: keystrokes land here while editing
     pub edit_draft: String,
 
     /// The edited song's values before the current editing session began;
-    /// Escape restores them. Cleared when the session ends (Enter,
-    /// click-away or the playlist mutating under the editor).
+    /// Escape restores them. Cleared when the session ends.
     pub edit_snapshot: Option<(usize, EditSnapshot)>,
 
     pub quick_title: String,
@@ -154,9 +148,6 @@ pub struct ConfigWindow {
     pub toast: Option<Toast>,
     pub playlist_file: Option<PathBuf>,
 
-    /// Playlists discovered inside the folder granted through the flatpak
-    /// portal (labels render relative to `playlist_granted_folder`); the
-    /// chooser dialog loads `playlist_selected`.
     pub playlist_candidates: Vec<PathBuf>,
     pub playlist_granted_folder: PathBuf,
     pub playlist_selected: Option<PathBuf>,
@@ -234,7 +225,6 @@ impl ConfigWindow {
     pub fn view<'a>(&'a self, dance_interpreter: &'a DanceInterpreter) -> Element<'a, Message> {
         let now = Instant::now();
 
-        // Primary content column: the active panel.
         let primary = container(match self.view {
             View::Playlist => playlist_view::build(self, dance_interpreter),
             View::Statics => statics_view::build(self, dance_interpreter),
@@ -243,8 +233,6 @@ impl ConfigWindow {
         .width(Length::Fill)
         .height(Length::Fill);
 
-        // Collapsible columns; expanded width follows the window, capped at
-        // the design width with a readable floor.
         let rail = right_column::build(
             dance_interpreter,
             self,
@@ -317,12 +305,10 @@ impl ConfigWindow {
         overlays.into()
     }
 
-    /// Whether the left navigation sidebar is (being) shown.
     pub fn nav_open(&self) -> bool {
         self.nav_anim.value()
     }
 
-    /// Rebuilds the Traktor card's server-address presets.
     pub fn update_traktor_presets(&mut self, data_provider: &DataProvider) {
         let presets = traktor_card::address_presets(data_provider);
         self.traktor_address_presets = suggestion_text_input::State::with_selection(
@@ -331,7 +317,6 @@ impl ConfigWindow {
         );
     }
 
-    /// Whether the right info rail is (being) shown.
     pub fn rail_open(&self) -> bool {
         self.rail_anim.value()
     }
@@ -367,8 +352,6 @@ pub mod search {
     use fuzzy_matcher::skim::SkimMatcherV2 as Matcher;
     use std::sync::LazyLock;
 
-    /// The skim matcher is expensive to construct (builds lookup tables), so
-    /// one shared instance serves every keystroke of every search field.
     static MATCHER: LazyLock<Matcher> = LazyLock::new(Matcher::default);
 
     pub fn data_matches_search_query(search_query: &str, data: &DisplayableData) -> bool {

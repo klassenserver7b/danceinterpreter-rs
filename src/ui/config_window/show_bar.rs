@@ -14,8 +14,6 @@ use iced::{Alignment, Color, Element, Length, Theme};
 /// Total height the show bar occupies at the window bottom (77px bar plus
 /// margin); floating overlays such as the toast keep this much clearance.
 pub const DOCK_CLEARANCE: f32 = 92.0;
-
-/// Height of the show bar's pills and of the label band.
 pub const PILL_HEIGHT: f32 = 33.0;
 
 pub fn build(dance_interpreter: &DanceInterpreter) -> Element<'_, Message> {
@@ -53,7 +51,6 @@ pub fn build(dance_interpreter: &DanceInterpreter) -> Element<'_, Message> {
         .spacing(8)
         .align_y(Alignment::Center);
 
-    // Divider between sources and favorite statics.
     let divider = container(iced::widget::Space::new())
         .width(Length::Fixed(1.0))
         .height(Length::Fixed(24.0))
@@ -68,7 +65,6 @@ pub fn build(dance_interpreter: &DanceInterpreter) -> Element<'_, Message> {
         .filter(|(_, s)| s.is_favorite)
     {
         let active = matches!(&current, ItemSource::Static(current_name) if *current_name == *name);
-        // Theme-aware fallback: muted grey from the active theme.
         let color = static_info
             .color
             .unwrap_or_else(|| theme::Tokens::of(&dance_interpreter.config_window.theme).muted);

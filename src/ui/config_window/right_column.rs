@@ -1,4 +1,4 @@
-//! Right rail: the "now playing", "coming up next" and "Traktor" cards.
+//! Right rail: the "now playing", "coming up next" and "DJ Connector" cards.
 
 use crate::dataloading::dataprovider::{ItemChange, ItemSource};
 use crate::ui::config_window::source_tag_right;
@@ -9,7 +9,6 @@ use crate::{ConfigWindow, DanceInterpreter, Message};
 use iced::widget::{button, column as col, container, row, scrollable, text};
 use iced::{Alignment, Element, Length, Theme};
 
-/// Full width of the right info rail when expanded.
 pub const RAIL_WIDTH: f32 = 292.0;
 
 pub fn build<'a>(
@@ -34,10 +33,6 @@ pub fn build<'a>(
 
     rail.into()
 }
-
-// ---------------------------------------------------------------------------
-// Now playing
-// ---------------------------------------------------------------------------
 
 fn build_now_playing(dance_interpreter: &DanceInterpreter) -> Element<'_, Message> {
     let provider = &dance_interpreter.data_provider;
@@ -153,10 +148,6 @@ fn build_now_playing(dance_interpreter: &DanceInterpreter) -> Element<'_, Messag
     .style(theme::card)
     .into()
 }
-
-// ---------------------------------------------------------------------------
-// Up next
-// ---------------------------------------------------------------------------
 
 fn build_up_next(dance_interpreter: &DanceInterpreter) -> Element<'_, Message> {
     let provider = &dance_interpreter.data_provider;

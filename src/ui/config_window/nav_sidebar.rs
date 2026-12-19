@@ -9,10 +9,8 @@ use crate::{DanceInterpreter, Message};
 use iced::widget::{column as col, container, row, svg, text};
 use iced::{Alignment, Color, Element, Length, Theme};
 
-/// Full width of the navigation sidebar when expanded.
 pub const SIDEBAR_WIDTH: f32 = 218.0;
 
-// Geometry (design px).
 const NAV_ITEM_HEIGHT: f32 = 43.0;
 
 pub fn build<'a>(

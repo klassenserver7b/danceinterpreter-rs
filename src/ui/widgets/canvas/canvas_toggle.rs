@@ -25,10 +25,8 @@ pub struct CanvasToggle<'a> {
 }
 
 impl<'a> CanvasToggle<'a> {
-    /// Canvas size (square) in px.
     const DEFAULT_SIZE: f32 = 75.0;
 
-    /// Creates a toggle showing `is_checked`, drawn through `cache`.
     pub fn new(is_checked: bool, cache: &'a Cache) -> Self {
         Self {
             is_checked,
@@ -38,7 +36,6 @@ impl<'a> CanvasToggle<'a> {
         }
     }
 
-    /// Sets the message builder invoked on press (`true` = checked).
     pub fn on_toggle<F>(mut self, f: F) -> Self
     where
         F: 'a + Fn(bool) -> Message,
@@ -47,7 +44,6 @@ impl<'a> CanvasToggle<'a> {
         self
     }
 
-    /// Sets the draw function: `(theme, frame, is_checked)`.
     pub fn on_draw<F>(mut self, f: F) -> Self
     where
         F: 'a + Fn(&Theme, &mut Frame, bool) + 'a,
@@ -72,7 +68,6 @@ impl<'a> From<CanvasToggle<'a>> for Element<'a, Message, Theme, Renderer> {
 }
 
 impl canvas::Program<Message> for CanvasToggle<'_> {
-    // State now holds the instant of the last click for the ripple animation.
     type State = Option<Instant>;
 
     fn update(
@@ -84,8 +79,6 @@ impl canvas::Program<Message> for CanvasToggle<'_> {
     ) -> Option<Action<Message>> {
         if let Some(started) = *state {
             if started.elapsed().as_secs_f32() < ANIM_SECS {
-                // Mouse events and the redraw-requested window event both
-                // creates loop, until animation is finished
                 if matches!(
                     event,
                     Event::Mouse(_) | Event::Window(window::Event::RedrawRequested(_))

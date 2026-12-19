@@ -10,18 +10,15 @@ use url::Url;
 const MAX_DEPTH: usize = 4;
 const MAX_ENTRIES: usize = 4096;
 
-/// Result of loading a m3u: the songs whose tags could be read plus every
-/// skipped entry with its reason.
 #[derive(Debug, Default)]
 pub struct PlaylistLoad {
     pub songs: Vec<SongInfo>,
     pub skipped: Vec<SkippedEntry>,
 }
 
-/// One playlist entry that could not be turned into a song.
 #[derive(Debug)]
 pub struct SkippedEntry {
-    /// percent-decoding entry.
+    //percent encoded
     pub entry: String,
     pub path: PathBuf,
     pub reason: SkipReason,
@@ -79,8 +76,6 @@ pub fn load_tag_data_from_m3u(path: &Path) -> io::Result<PlaylistLoad> {
 /// Returns all entries found (not validated)
 fn load_m3u_entries(path: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     let m3u_content = std::fs::read_to_string(path)?;
-    // `parent()` is `None` for paths without a directory component; entries
-    // then resolve relative to the working directory.
     let root = path.parent().unwrap_or_else(|| Path::new(""));
 
     Ok(m3u_content
@@ -93,8 +88,6 @@ fn load_m3u_entries(path: &Path) -> io::Result<Vec<(String, PathBuf)>> {
         .collect())
 }
 
-/// Finds playlists (`.m3u`, `.m3u8`) under `root`, sorted by path.
-/// The walk is bounded (depth and entry budget) and skips hidden directories.
 pub fn discover_playlists(root: impl AsRef<Path>) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut queue = VecDeque::from([(root.as_ref().to_path_buf(), 0_usize)]);
@@ -108,7 +101,7 @@ pub fn discover_playlists(root: impl AsRef<Path>) -> Vec<PathBuf> {
         for entry in entries.flatten() {
             visited += 1;
             if visited > MAX_ENTRIES {
-                break 'walk; // still falls through to the sort below
+                break 'walk;
             }
 
             let Ok(file_type) = entry.file_type() else {
@@ -167,8 +160,6 @@ mod tests {
         assert_eq!(entries.len(), 5);
 
         let resolved: Vec<PathBuf> = entries.into_iter().map(|(_, path)| path).collect();
-        // Percent-encoded and plain relative entries resolve against the
-        // m3u's directory …
         assert!(
             resolved
                 .iter()
@@ -179,14 +170,10 @@ mod tests {
                 .iter()
                 .any(|p| p.ends_with("Tanzmusik/02_10 Hours; BLOOD SUGAR.mp3"))
         );
-        // … `file://` URIs and absolute paths are taken as-is (the latter
-        // only on unix) …
         #[cfg(not(windows))]
         assert!(resolved.iter().any(|p| p == Path::new("/dev/zero")));
         #[cfg(not(windows))]
         assert!(resolved.iter().any(|p| p == Path::new("/dev/urandom")));
-        // … and the entry pointing at the missing test file stays in the
-        // list so it can be reported.
         let accessible = resolved.iter().filter(|p| p.exists()).count();
         #[cfg(not(windows))]
         assert_eq!(accessible, 4);

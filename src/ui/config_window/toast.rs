@@ -15,11 +15,9 @@ pub fn task(text: impl Into<String>) -> Task<Message> {
     Task::done(Message::Toast(text.into()))
 }
 
-/// Widest the toast bubble may get; longer messages truncate with a `…`
-/// instead of stretching the bubble past the window edges.
+/// Widest the toast bubble may get; longer messages should truncate with a `…`
 const BUBBLE_MAX_WIDTH: f32 = 560.0;
 
-/// Builds the floating toast overlay, if a toast is active.
 pub fn build(toast: &Toast) -> Element<'_, Message> {
     let close = button(
         material_symbol_sized("close", false, text_size::ICON_XS)

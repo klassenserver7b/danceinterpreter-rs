@@ -22,17 +22,14 @@ use std::sync::LazyLock;
 pub static PLAYLIST_SCROLLABLE_ID: LazyLock<iced::widget::Id> =
     LazyLock::new(iced::widget::Id::unique);
 
-// Column metrics (design px).
 const COL_NUMBER: f32 = 28.0;
 const COL_DANCE: f32 = 150.0;
 const COL_STATUS: f32 = 78.0;
 const COL_ACTIONS: f32 = 78.0;
-/// Height of the column-label band above the rows.
 const TABLE_HEAD_HEIGHT: f32 = 33.0;
 /// Widths of the quick-add inputs (the artist column mirrors the dance
 /// column above).
 const COL_QUICK_DANCE: f32 = 130.0;
-/// Search field metrics.
 const SEARCH_WIDTH: f32 = 170.0;
 const SEARCH_HEIGHT: f32 = 30.0;
 
@@ -56,10 +53,6 @@ pub fn build<'a>(
 
     card_panel(panel).into()
 }
-
-// ---------------------------------------------------------------------------
-// Toolbar
-// ---------------------------------------------------------------------------
 
 fn build_toolbar<'a>(
     config_window: &'a ConfigWindow,
@@ -118,7 +111,7 @@ fn build_search(config_window: &ConfigWindow) -> Element<'_, Message> {
         .spacing(6)
         .align_y(Alignment::Center);
 
-    // ✕ clears the query without hiding the search bar.
+    // X clears the query without hiding the search bar.
     if !config_window.search_query.is_empty() {
         search_row = search_row.push(icon_button_tooltip(
             "backspace",
@@ -142,10 +135,6 @@ fn build_search(config_window: &ConfigWindow) -> Element<'_, Message> {
         .align_y(Alignment::Center)
         .into()
 }
-
-// ---------------------------------------------------------------------------
-// Table
-// ---------------------------------------------------------------------------
 
 fn build_table_head() -> Element<'static, Message> {
     let head_cell = |label: &'static str, width: Length| -> Element<'static, Message> {
@@ -223,9 +212,6 @@ fn build_song_row<'a>(
     // Number / state icon cell.
     let number = build_number_cell(idx, is_traktor, is_current, is_played);
 
-    // Song title + artist: plain text that enters inline editing on
-    // double-click (a single click is deliberately ignored). Placeholders
-    // keep empty rows clickable.
     let editing_field = editing.filter(|(i, _)| *i == idx).map(|(_, field)| field);
 
     let title_field: Element<'a, Message> = if editing_field == Some(EditField::Title) {
@@ -398,8 +384,6 @@ fn build_status(
     }
 }
 
-/// The shared inline edit input for a row field (title, artist, dance):
-/// borderless, fixed to the row layout, submits on Enter.
 fn edit_field_input<'a>(
     idx: usize,
     field: EditField,
@@ -418,8 +402,7 @@ fn edit_field_input<'a>(
 }
 
 // Dance cell: compact chip with an inline editable dance name. Submitting
-// matches the dance against the known dances (assigning its color). Like the
-// song fields, the name is plain text until double-clicked.
+// matches the dance against the known dances (assigning its color).
 fn build_dance_cell<'a>(
     dance: &'a str,
     edit_draft: &'a str,
@@ -491,8 +474,6 @@ pub fn editable_text<'a>(
     value_color: impl Fn(&theme::Tokens) -> Color + 'a,
     placeholder_color: impl Fn(&theme::Tokens) -> Color + 'a,
 ) -> Element<'a, Message> {
-    // Two branches (instead of one shared binding) because the two color
-    // closures have distinct `impl Fn` types.
     if value.is_empty() {
         EllipsisText::new(placeholder)
             .width(Length::Shrink)
@@ -509,10 +490,6 @@ pub fn editable_text<'a>(
             .into()
     }
 }
-
-// ---------------------------------------------------------------------------
-// Quick add + footer
-// ---------------------------------------------------------------------------
 
 fn build_quick_add(config_window: &ConfigWindow) -> Element<'_, Message> {
     let submit = Message::QuickAdd(QuickAddMessage::Submit);
@@ -583,10 +560,6 @@ fn build_footer(dance_interpreter: &DanceInterpreter) -> Element<'static, Messag
     .padding([10, 17])
     .into()
 }
-
-// ---------------------------------------------------------------------------
-// Empty state
-// ---------------------------------------------------------------------------
 
 fn build_empty_playlist_view(dance_interpreter: &DanceInterpreter) -> Element<'static, Message> {
     let traktor_available = dance_interpreter

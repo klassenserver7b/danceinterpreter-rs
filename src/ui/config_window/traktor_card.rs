@@ -19,14 +19,12 @@ use iced::{Alignment, Element, Length, Theme};
 use network_interface::Addr::V4;
 use network_interface::{NetworkInterface, NetworkInterfaceConfig};
 
-/// Sync modes offered in the Traktor card.
 const SYNC_MODES: [TraktorSyncMode; 3] = [
     TraktorSyncMode::Relative,
     TraktorSyncMode::AbsoluteByNumber,
     TraktorSyncMode::AbsoluteByName,
 ];
 
-/// Next-song modes offered in the Traktor card.
 const NEXT_MODES: [TraktorNextMode; 4] = [
     TraktorNextMode::DeckByPosition,
     TraktorNextMode::DeckByNumber,
@@ -235,8 +233,6 @@ fn build_network_interface_combo_box<'a>(
     dance_interpreter: &'a DanceInterpreter,
     config_window: &'a ConfigWindow,
 ) -> SuggestionTextInput<'a, String, Message> {
-    // Always show the provider's configured address (the default until
-    // something was submitted).
     let provider = &dance_interpreter.data_provider.traktor_provider;
     let value = if provider.address.is_empty() {
         TRAKTOR_SERVER_DEFAULT_ADDR

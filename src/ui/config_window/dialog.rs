@@ -20,25 +20,17 @@ use iced::widget::{
 use iced::{Alignment, Element, Length, Theme};
 use iced_aw::number_input;
 
-/// Max width of modal cards (design px).
 const DIALOG_MAX_WIDTH: f32 = 440.0;
-/// Vertical spacing between title, body and actions in a modal card.
 const DIALOG_SPACING: f32 = 18.0;
-/// Padding around a modal card's content (design px).
 const DIALOG_PAD: f32 = 25.0;
 
 #[derive(Debug, Clone)]
 pub enum DialogState {
     Delete(ItemSource),
-    MergeStatic {
-        old_name: String,
-        new_name: String,
-    },
+    MergeStatic { old_name: String, new_name: String },
     Settings,
     Help,
     AddStatic,
-    /// Pick one of the playlists discovered inside the folder granted
-    /// through the flatpak portal (state lives on `ConfigWindow`).
     PlaylistChooser,
 }
 
@@ -163,8 +155,6 @@ pub fn build_dialog<'a>(
     opaque(stack![backdrop, centered])
 }
 
-/// Modal action row: slightly larger buttons, aligned to the right edge
-/// (the confirming / destructive action sits bottom-right).
 fn dialog_actions<'a>(
     actions: impl IntoIterator<Item = Button<'a, Message>>,
 ) -> Element<'a, Message> {
@@ -176,7 +166,6 @@ fn dialog_actions<'a>(
     push_right(row(items).spacing(10)).into()
 }
 
-/// A labeled settings row.
 fn setting_row<'a>(label: &'a str, control: Element<'a, Message>) -> Element<'a, Message> {
     row![
         text(label)
@@ -197,13 +186,6 @@ fn section_label(label: &'static str) -> Element<'static, Message> {
         .into()
 }
 
-/// Theme options in pick-list order: Dracula (legacy purple), then the
-/// hand-tuned gray/blue theme (the default), light, and the remaining iced
-/// built-ins. The single source of truth for the settings pick list —
-/// adding a theme is a one-line change here.
-/// A theme option for the settings pick list: the iced theme variant plus
-/// its friendly label. `Display` renders the label so the pick list menu
-/// shows it directly.
 #[derive(Debug, Clone, PartialEq)]
 struct ThemeOption {
     theme: Theme,
@@ -216,10 +198,6 @@ impl std::fmt::Display for ThemeOption {
     }
 }
 
-/// Theme options in pick-list order: Dracula (legacy purple), then the
-/// hand-tuned gray/blue theme (the default), light, and the remaining iced
-/// built-ins. The single source of truth for the settings pick list —
-/// adding a theme is a one-line change here.
 const THEME_OPTIONS: &[ThemeOption] = &[
     ThemeOption {
         theme: Theme::Dracula,
@@ -485,8 +463,6 @@ fn build_add_static(
     ("Add static".to_string(), body, actions)
 }
 
-/// Playlist chooser entry: keeps the full path for loading and shows a
-/// short label (the location relative to the granted folder) in the list.
 #[derive(Debug, Clone, PartialEq)]
 struct PlaylistOption {
     path: PathBuf,

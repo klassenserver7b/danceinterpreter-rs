@@ -2,8 +2,8 @@
 //! not fit the available width.
 //!
 //! iced's built-in [`text`](iced::widget::text) cannot truncate: a string
-//! wider than its bounds either wraps or overflows, and the app worked
-//! around that with hard `clip(true)` containers — which cuts the text off
+//! wider than its bounds either wraps or overflows, iced only allows
+//! `clip(true)` on containers - which cuts the text off
 //! mid-word without any indication. This widget instead shrinks the *string*
 //! itself: it measures candidates with the renderer's own paragraph machinery
 //! (the same shaping engine that renders them) and displays the largest
@@ -21,7 +21,6 @@ use iced::mouse;
 use iced::widget::text::Style;
 use iced::{Element, Length, Pixels, Rectangle, Size};
 
-/// Appended to the displayed string when the text had to be truncated.
 const ELLIPSIS: &str = "…";
 
 /// Single-line text that truncates with an ellipsis (…) when it does not fit
@@ -47,7 +46,6 @@ impl<'a, Theme, Renderer> EllipsisText<'a, Theme, Renderer>
 where
     Renderer: text::Renderer,
 {
-    /// Creates a new [`EllipsisText`] with the given contents.
     pub fn new(content: impl text::IntoFragment<'a>) -> Self {
         Self {
             content: content.into_fragment(),
@@ -60,59 +58,41 @@ where
         }
     }
 
-    /// Sets the width of the [`EllipsisText`] boundaries.
-    ///
-    /// `Length::Shrink` (node reports the rendered width) is the right choice
-    /// inside a [`row`](iced::widget::row): the segments truncate against the
-    /// space remaining after their predecessors, so earlier segments take
-    /// priority. `Length::Fill` (the default) is right for a full-width line
-    /// of its own.
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.width = width.into();
         self
     }
 
-    /// Sets the size of the [`EllipsisText`].
     pub fn size(mut self, size: impl Into<Pixels>) -> Self {
         self.size = Some(size.into());
         self
     }
 
-    /// Sets the [`LineHeight`] of the [`EllipsisText`].
     pub fn line_height(mut self, line_height: impl Into<LineHeight>) -> Self {
         self.line_height = line_height.into();
         self
     }
 
-    /// Sets the font of the [`EllipsisText`].
     pub fn font(mut self, font: impl Into<Renderer::Font>) -> Self {
         self.font = Some(font.into());
         self
     }
 
-    /// Sets the [`Shaping`] strategy of the [`EllipsisText`].
     pub const fn shaping(mut self, shaping: Shaping) -> Self {
         self.shaping = shaping;
         self
     }
 
-    /// Sets the style of the [`EllipsisText`].
     #[must_use]
     pub fn style(mut self, style: impl Fn(&Theme) -> Style + 'a) -> Self {
         self.style = Box::new(style);
         self
     }
 
-    /// The string to display: the content itself when it fits, otherwise the
-    /// largest character prefix that fits together with a trailing
-    /// [`ELLIPSIS`] (empty when even the ellipsis alone does not fit).
     fn display(&self, bounds: Size, size: Pixels, font: Renderer::Font) -> String {
         let max_width = bounds.width;
         let content: &str = &self.content;
 
-        // Measures the rendered width of a candidate string. `Wrapping::None`
-        // keeps it a single line whose bounds are exactly what the widget
-        // will later draw.
         let measured_width = |candidate: &str| {
             Renderer::Paragraph::with_text(text::Text {
                 content: candidate,
@@ -154,8 +134,6 @@ where
         }
 
         let mut display: String = content.chars().take(lo).collect();
-        // Drop whitespace left over at the cut (`foo ` → `foo`); it can only
-        // shrink the string, so it still fits.
         let trimmed = display.trim_end().len();
         display.truncate(trimmed);
         display.push_str(ELLIPSIS);

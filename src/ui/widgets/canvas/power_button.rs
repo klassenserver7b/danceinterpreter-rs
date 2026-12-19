@@ -16,7 +16,7 @@ pub fn draw(theme: &Theme, frame: &mut Frame, enabled: bool) {
     let gap_half = GAP_HALF_DEG.to_radians();
     let top = -PI / 2.0; // top of circle (-90°)
     let start = top + gap_half; // right side of gap  ≈ -55°
-    let end = 2.0f32.mul_add(PI, top - gap_half); // left side of gap   ≈ 235° (going all the way around)
+    let end = 2.0f32.mul_add(PI, top - gap_half); // left side of gap ≈ 235° (going all the way around)
 
     let arc = Path::new(|b| {
         b.arc(canvas::path::Arc {

@@ -113,8 +113,6 @@ fn build_static_row<'a>(
             name.to_string(),
         )));
 
-    // Color swatch / color picker.
-    // Theme-aware fallback: muted grey from the active theme.
     let swatch_color = static_info
         .color
         .unwrap_or_else(|| theme::Tokens::of(&config_window.theme).muted);
@@ -143,8 +141,6 @@ fn build_static_row<'a>(
         swatch
     };
 
-    // Name (inline editable via double-click; submitting an existing name
-    // opens the merge dialog).
     let editing_this = config_window.static_editing.as_deref() == Some(name);
     let name_field: Element<'a, Message> = if editing_this {
         text_input("Static name", &config_window.edit_draft)
@@ -185,14 +181,13 @@ fn build_static_row<'a>(
 
     let delete = delete_button(ItemSource::Static(name.to_string()), "Delete static");
 
-    // How many playlist songs use this dance.
-    let usage = dance_interpreter
+    let usage_count = dance_interpreter
         .data_provider
         .playlist()
         .iter()
         .filter(|item| item.song.dance == *name)
         .count();
-    let usage_label = match usage {
+    let usage_label = match usage_count {
         0 => "Unused".to_string(),
         1 => "1 song".to_string(),
         n => format!("{n} songs"),
@@ -219,7 +214,6 @@ fn build_static_row<'a>(
 
     let look = RowLook::table(idx, is_current, is_match);
 
-    // The current static's bar takes its dance color when it has one.
     let static_color = static_info.color;
     row_shell(content, look, move |t| {
         static_color.unwrap_or_else(|| theme::Tokens::of(t).accent_bar)

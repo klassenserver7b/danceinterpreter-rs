@@ -1,4 +1,4 @@
-//! Button builders for the redesigned UI.
+//! Button builders.
 //!
 //! All styles come from [`theme`]; the builders here only exist to
 //! avoid repeating padding / alignment / icon boilerplate.
@@ -27,7 +27,7 @@ fn labelled<'a>(
         .on_press(message)
 }
 
-/// Filled sage-green primary button.
+/// Filled primary button.
 pub fn primary<'a>(label: impl IntoFragment<'a> + 'a, message: Message) -> Button<'a, Message> {
     labelled(label, message, theme::btn_primary)
 }
