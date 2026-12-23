@@ -51,10 +51,11 @@
     <content_rating type="oars-1.1"/>
 
     <releases>
- 	<release version="0.9.0-beta.1" date="2026-10-27">
+ 	<release version="0.9.0" date="2026-12-23">
             <url type="details">https://github.com/klassenserver7b/danceinterpreter-rs/releases/tag/v1.0.0-beta.1</url>
             <description>
-                <p>Full UI redesign - no new features</p>
+                <p>Full UI redesign: Settings page and keyboard shortcuts</p>
+                <p>Fix: Selecting folders in Flatpak sandbox now works flawless</p>
             </description>
         </release>
         <release version="0.8.4" date="2026-07-31">
@@ -137,7 +138,7 @@
     </releases>
 
     <developer id="io.github">
-        <name>Klassenserver7b</name>
+        <name translate="no">Klassenserver7b</name>
     </developer>
 
     <update_contact>klassenserver7bwin10@gmail.com</update_contact>
