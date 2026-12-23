@@ -7,7 +7,7 @@ use crate::ui::config_window::{ConfigWindow, EditField, edit_input_id};
 use crate::ui::theme::RowLook;
 use crate::ui::theme::{self, text_size};
 use crate::ui::widgets::{
-    ACCENT_BAR_W, EllipsisText, buttons, card_panel, delete_button, dot, eyebrow, heading,
+    ACCENT_BAR_WIDTH, EllipsisText, buttons, card_panel, delete_button, dot, eyebrow, heading,
     icon_button_tooltip, icon_muted, material_symbol, material_symbol_sized, panel_header,
     push_right, row_shell,
 };
@@ -145,7 +145,7 @@ fn build_table_head() -> Element<'static, Message> {
     // also inflates the line so align_y centers the head cells in the band.
     let head = row![
         Space::new()
-            .width(Length::Fixed(ACCENT_BAR_W))
+            .width(Length::Fixed(ACCENT_BAR_WIDTH))
             .height(Length::Fill),
         head_cell("#", Length::Fixed(COL_NUMBER)),
         head_cell("SONG / ARTIST", Length::Fill),

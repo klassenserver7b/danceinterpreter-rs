@@ -1,7 +1,6 @@
 //! Design system for the redesigned Danceinterpreter UI.
 //!
-//! The look is ported from the approved design prototype (`docs/src/App.tsx`
-//! plus `docs/src/index.css`): a calm, gray-blue "music studio" theme with
+//! A calm, gray-blue "music studio" theme with
 //! `Manrope` for headings and `DM Sans` for body text (bundled as static
 //! instances, see `resources/main/fonts/`).
 
@@ -47,8 +46,7 @@ pub const fn head_font(weight: Weight) -> Font {
     }
 }
 
-/// Text sizes (design pixels). The smallest labels from the prototype were
-/// bumped by ~1px for projector-room legibility.
+/// Text sizes (design pixels).
 pub mod text_size {
     /// Body text, dialog copy.
     pub const BASE: f32 = 13.0;
@@ -78,7 +76,7 @@ pub mod text_size {
     pub const ICON_XXS: f32 = 13.0;
 }
 
-/// Corner radius scale (design pixels), mirroring the prototype.
+/// Corner radius scale (design pixels)
 pub mod radius {
     /// Inline inputs, kbd hints.
     pub const XS: f32 = 3.0;
@@ -110,7 +108,7 @@ const fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color::from_rgb8(r, g, b)
 }
 
-/// Linear interpolation between two colors (iced has no `Color::lerp`).
+/// Linear interpolation between two colors.
 fn mix(a: Color, b: Color, t: f32) -> Color {
     let k = t.clamp(0.0, 1.0);
     Color::from_rgba(
@@ -233,7 +231,7 @@ impl Tokens {
     }
 
     /// The hand-tuned dark palette (`Theme::Dark`).
-    pub fn dark() -> Self {
+    pub const fn dark() -> Self {
         Self {
             is_light: false,
             bg: rgb(0x0D, 0x11, 0x17),
@@ -312,7 +310,7 @@ impl Tokens {
     }
 
     /// The hand-tuned light palette (`Theme::Light`).
-    pub fn light() -> Self {
+    pub const fn light() -> Self {
         Self {
             is_light: true,
             bg: rgb(0xF6, 0xF8, 0xFA),
@@ -504,7 +502,7 @@ impl Tokens {
 }
 
 fn luminance(c: Color) -> f32 {
-    0.0722f32.mul_add(c.b, 0.7152f32.mul_add(c.g, 0.2126 * c.r))
+    0.0722_f32.mul_add(c.b, 0.7152_f32.mul_add(c.g, 0.2126 * c.r))
 }
 
 /// Four-sided padding (iced only implements `From` for scalars and pairs).
@@ -667,7 +665,7 @@ pub fn toast_card(theme: &Theme) -> container::Style {
         })
 }
 
-/// Neutral dance chip: a faint text-tinted pill, like the prototype
+/// Neutral dance chip: a faint text-tinted pill
 /// (`background:#ffffff04; border:#ffffff06`). The dance color is carried by
 /// the dot and the dance name, not by the chip surface, so arbitrary
 /// user-picked colors cannot wreck the chip's contrast.
@@ -742,25 +740,27 @@ pub fn kbd_style(theme: &Theme) -> container::Style {
 /// light themes darken it (brightening washes out near-white fills there).
 /// `factor` is the brightness factor on dark themes (e.g. `1.06`).
 fn shift(status: button::Status, is_light: bool, base: Color, factor: f32) -> Background {
-    let tinted = if is_light {
-        let k = 2.0 - factor;
-        Color {
-            a: base.a,
-            r: base.r * k,
-            g: base.g * k,
-            b: base.b * k,
-        }
-    } else {
-        Color {
-            a: base.a,
-            r: (base.r * factor).min(1.0),
-            g: (base.g * factor).min(1.0),
-            b: (base.b * factor).min(1.0),
+    let tinted = || {
+        if is_light {
+            let k = 2.0 - factor;
+            Color {
+                a: base.a,
+                r: base.r * k,
+                g: base.g * k,
+                b: base.b * k,
+            }
+        } else {
+            Color {
+                a: base.a,
+                r: (base.r * factor).min(1.0),
+                g: (base.g * factor).min(1.0),
+                b: (base.b * factor).min(1.0),
+            }
         }
     };
 
     match status {
-        button::Status::Hovered | button::Status::Pressed => Background::Color(tinted),
+        button::Status::Hovered | button::Status::Pressed => Background::Color(tinted()),
         button::Status::Disabled => Background::Color(Color { a: 0.4, ..base }),
         button::Status::Active => Background::Color(base),
     }

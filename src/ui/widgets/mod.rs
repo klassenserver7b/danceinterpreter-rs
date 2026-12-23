@@ -23,7 +23,7 @@ pub use ellipsis_text::EllipsisText;
 
 /// Accent bar width of table rows (the table head reserves a matching
 /// spacer so all columns line up).
-pub const ACCENT_BAR_W: f32 = 3.0;
+pub const ACCENT_BAR_WIDTH: f32 = 3.0;
 
 /// Uniform stripe height of playlist and statics rows.
 pub const ROW_HEIGHT: f32 = 68.0;
@@ -31,7 +31,6 @@ pub const ROW_HEIGHT: f32 = 68.0;
 /// Vertical/horizontal padding of panel toolbars (playlist, statics).
 pub const PANEL_HEADER_PAD: [f32; 2] = [14.0, 17.0];
 
-/// Outlined (or filled) Material Symbols glyph at an explicit size.
 pub fn material_symbol_sized(
     id: &'_ str,
     filled: bool,
@@ -40,7 +39,6 @@ pub fn material_symbol_sized(
     material_symbol(id, filled).size(size)
 }
 
-/// Outlined (or filled) Material Symbols glyph at the default icon size.
 pub fn material_symbol(id: &'_ str, filled: bool) -> Text<'_, Theme, Renderer> {
     let font_name = if filled {
         theme::FONT_ICON_FILLED
@@ -211,7 +209,7 @@ pub fn row_shell<'a, Message: 'a>(
     current_bar: impl Fn(&Theme) -> Color + 'a,
 ) -> Element<'a, Message> {
     let bar = container(iced::widget::Space::new())
-        .width(Length::Fixed(ACCENT_BAR_W))
+        .width(Length::Fixed(ACCENT_BAR_WIDTH))
         .height(Length::Fill)
         .style(move |t: &Theme| {
             container::Style::default().background(if look.current {

@@ -147,7 +147,7 @@ fn build_static_row<'a>(
             .id(static_edit_input_id(name))
             .size(text_size::ROW)
             .on_input(|v| Message::Statics(StaticsMessage::DraftChanged(v)))
-            .on_submit(Message::Statics(StaticsMessage::EndEdit))
+            .on_submit(Message::Statics(StaticsMessage::CommitEdit))
             .style(theme::input_plain)
             .padding(0)
             .into()

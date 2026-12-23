@@ -1,6 +1,6 @@
-//! The audience-facing song window, redesigned after the approved
-//! `docs/src/audience.css`: a huge dance headline, the song block with cover
-//! art and a "UP NEXT" hint in the bottom-right corner.
+//! The audience-facing song window: a huge dance headline,
+//! the song block with cover art and a "UP NEXT" hint
+//! in the bottom-right corner.
 //!
 //! The backdrop color is selectable in the settings dialog ("Backdrop"); a
 //! blank display (`ItemSource::Blank`) shows the same backdrop color.
@@ -14,23 +14,19 @@ use iced::font::Weight;
 use iced::widget::space::horizontal;
 use iced::widget::text::LineHeight;
 use iced::widget::{Text, column as col, container, image, row, stack};
-use iced::{ContentFit, Element, Length, window};
+use iced::{ContentFit, Element, Length, color, window};
+use strum::VariantArray;
 
-/// Audience text colors from `docs/src/audience.css`.
 mod colors {
     use iced::color;
-    /// Body text / dance headline / song title.
-    pub const TEXT: iced::Color = color!(0xE3, 0xED, 0xDA);
-    /// Artist line.
-    pub const ARTIST: iced::Color = color!(0xA9, 0xB6, 0x9F);
-    /// "UP NEXT" label.
-    pub const MUTED: iced::Color = color!(0x9A, 0xA9, 0x91);
-    /// Next dance name.
-    pub const NEXT: iced::Color = color!(0xC5, 0xD0, 0xBC);
+    pub const TEXT_COLOR: iced::Color = color!(0xE3, 0xED, 0xDA);
+    pub const ARTIST_COLOR: iced::Color = color!(0xA9, 0xB6, 0x9F);
+    pub const MUTED_COLOR: iced::Color = color!(0x9A, 0xA9, 0x91);
+    pub const NEXT_DANCE_COLOR: iced::Color = color!(0xC5, 0xD0, 0xBC);
 }
 
 /// Backdrop colors for the audience window (settings dialog, not persisted).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, VariantArray)]
 pub enum Backdrop {
     #[default]
     Black,
@@ -46,82 +42,30 @@ pub enum Backdrop {
 }
 
 impl Backdrop {
-    /// Options for the settings pick list, in display order. Must stay in
-    /// sync with [`TABLE`], which carries the per-preset data.
-    pub const ALL: &'static [Self] = &[
-        Self::Black,
-        Self::DarkGray,
-        Self::Gray,
-        Self::DarkRed,
-        Self::DarkOrange,
-        Self::DarkMagenta,
-        Self::DarkPurple,
-        Self::DarkBlue,
-        Self::DarkCyan,
-        Self::DarkGreen,
-    ];
-
-    pub fn color(self) -> iced::Color {
+    pub const fn color(self) -> iced::Color {
         self.entry().1
     }
 
-    /// The preset's label and color, looked up in [`TABLE`].
-    fn entry(self) -> (&'static str, iced::Color) {
-        TABLE
-            .iter()
-            .find(|(variant, _, _)| variant == &self)
-            .map(|(_, label, color)| (*label, *color))
-            .expect("every Backdrop variant has a TABLE entry")
+    pub const fn label(self) -> &'static str {
+        self.entry().0
+    }
+
+    const fn entry(self) -> (&'static str, iced::Color) {
+        match self {
+            Self::Black => ("Black", iced::Color::BLACK),
+            // Neutral grays (equal channels, no green cast).
+            Self::DarkGray => ("Dark gray", color!(0x1F, 0x1F, 0x1F)),
+            Self::Gray => ("Gray", color!(0x3D, 0x3D, 0x3D)),
+            Self::DarkRed => ("Dark red", color!(0x3A, 0x15, 0x12)),
+            Self::DarkOrange => ("Dark orange", color!(0x3A, 0x24, 0x10)),
+            Self::DarkMagenta => ("Dark magenta", color!(0x32, 0x10, 0x2B)),
+            Self::DarkPurple => ("Dark purple", color!(0x23, 0x15, 0x33)),
+            Self::DarkBlue => ("Dark blue", color!(0x10, 0x1A, 0x2E)),
+            Self::DarkCyan => ("Dark cyan", color!(0x0C, 0x28, 0x2A)),
+            Self::DarkGreen => ("Dark green", color!(0x0F, 0x2A, 0x1A)),
+        }
     }
 }
-
-/// Every backdrop preset: `(variant, label, color)`, in display order — the
-/// single source for both the settings label and the painted color.
-const TABLE: [(Backdrop, &str, iced::Color); 10] = [
-    (Backdrop::Black, "Black", iced::Color::BLACK),
-    // Neutral grays (equal channels, no green cast).
-    (
-        Backdrop::DarkGray,
-        "Dark gray",
-        iced::color!(0x1F, 0x1F, 0x1F),
-    ),
-    (Backdrop::Gray, "Gray", iced::color!(0x3D, 0x3D, 0x3D)),
-    (
-        Backdrop::DarkRed,
-        "Dark red",
-        iced::color!(0x3A, 0x15, 0x12),
-    ),
-    (
-        Backdrop::DarkOrange,
-        "Dark orange",
-        iced::color!(0x3A, 0x24, 0x10),
-    ),
-    (
-        Backdrop::DarkMagenta,
-        "Dark magenta",
-        iced::color!(0x32, 0x10, 0x2B),
-    ),
-    (
-        Backdrop::DarkPurple,
-        "Dark purple",
-        iced::color!(0x23, 0x15, 0x33),
-    ),
-    (
-        Backdrop::DarkBlue,
-        "Dark blue",
-        iced::color!(0x10, 0x1A, 0x2E),
-    ),
-    (
-        Backdrop::DarkCyan,
-        "Dark cyan",
-        iced::color!(0x0C, 0x28, 0x2A),
-    ),
-    (
-        Backdrop::DarkGreen,
-        "Dark green",
-        iced::color!(0x0F, 0x2A, 0x1A),
-    ),
-];
 
 impl std::fmt::Display for Backdrop {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -206,7 +150,7 @@ impl SongWindow {
             .size(dance_size)
             .font(head_font(Weight::Medium))
             .line_height(LineHeight::Relative(1.15))
-            .color(colors::TEXT)
+            .color(colors::TEXT_COLOR)
             .width(Length::Fill)
             .align_x(Horizontal::Center)
             .shaping(Shaping::Advanced);
@@ -224,12 +168,12 @@ impl SongWindow {
                 Text::new(displayable_data.subline_upper)
                     .size(title_size)
                     .font(head_font(Weight::Medium))
-                    .color(colors::TEXT)
+                    .color(colors::TEXT_COLOR)
                     .shaping(Shaping::Advanced),
                 Text::new(displayable_data.subline_lower)
                     .size(artist_size)
                     .font(body_font(Weight::Normal))
-                    .color(colors::ARTIST)
+                    .color(colors::ARTIST_COLOR)
                     .shaping(Shaping::Advanced),
             ]
             .spacing(h / 60.0)
@@ -277,11 +221,11 @@ impl SongWindow {
                 Text::new("UP NEXT")
                     .size(next_label_size)
                     .font(head_font(Weight::Semibold))
-                    .color(colors::MUTED),
+                    .color(colors::MUTED_COLOR),
                 Text::new(next_displayable_data.headline)
                     .size(next_dance_size)
                     .font(head_font(Weight::Medium))
-                    .color(colors::NEXT)
+                    .color(colors::NEXT_DANCE_COLOR)
                     .line_height(LineHeight::Relative(1.3))
                     .shaping(Shaping::Advanced),
             ]

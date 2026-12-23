@@ -286,7 +286,7 @@ impl ConfigWindow {
         if self.editing.is_some() {
             main = main.on_press(Message::EndSongEdit);
         } else if self.static_editing.is_some() {
-            main = main.on_press(Message::Statics(StaticsMessage::EndEdit));
+            main = main.on_press(Message::Statics(StaticsMessage::CommitEdit));
         }
         let main: Element<'a, Message> = main.into();
 
