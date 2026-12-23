@@ -1,4 +1,3 @@
-#![warn(clippy::nursery)]
 mod async_utils;
 mod dataloading;
 mod macros;
@@ -35,6 +34,7 @@ use iced_aw::ICED_AW_FONT_BYTES;
 use rfd::FileDialog;
 use serde::{Deserialize, Serialize};
 use std::env::var;
+use std::fs::read_to_string;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -80,12 +80,8 @@ pub enum SearchMessage {
 pub enum StaticsMessage {
     Reload,
     ToggleFavorite(String),
-    /// Opens the inline name editor for the static with this key.
     BeginEdit(String),
-    /// Commits the draft (Enter or click-away) and runs the rename/merge
-    /// flow.
-    EndEdit,
-    /// Closes the editor without writing anything (Escape).
+    CommitEdit,
     CancelEdit,
     DraftChanged(String),
     UpdateColor(String, Color),
@@ -120,9 +116,7 @@ pub enum DialogMessage {
     ConfirmDelete,
     UndoDelete,
     ChangeAddStaticName(String),
-    /// Chooser: the selected playlist was picked in the pick list.
     SelectPlaylist(PathBuf),
-    /// Chooser: load the selected playlist and close the dialog.
     ConfirmPlaylist,
 }
 
@@ -397,7 +391,7 @@ impl DanceInterpreter {
 
     /// Writes a static's color, forcing the alpha to fully opaque (picked
     /// colors often arrive translucent). `save` persists to the statics
-    /// file — only the final color pick saves, previews stay volatile.
+    /// file - only the final color pick saves, previews stay volatile.
     fn set_static_color(&mut self, name: &str, mut color: Color, save: bool) {
         color.a = 1.0;
         let _ = self
@@ -618,9 +612,6 @@ impl DanceInterpreter {
                     ().into()
                 }
                 StaticsMessage::BeginEdit(name) => {
-                    // The draft only lives in the editor until it is
-                    // committed, so Escape just closes it — no snapshot
-                    // needed for a single-field edit.
                     self.config_window.edit_draft = self
                         .data_provider
                         .statics()
@@ -629,7 +620,7 @@ impl DanceInterpreter {
                     self.config_window.static_editing = Some(name.clone());
                     focus(static_edit_input_id(&name))
                 }
-                StaticsMessage::EndEdit => {
+                StaticsMessage::CommitEdit => {
                     if let Some(key) = self.config_window.static_editing.take() {
                         // Write the typed draft into the static, then run the
                         // rename/merge flow over the entry's key.
@@ -843,7 +834,7 @@ impl DanceInterpreter {
                         toast::task("Track is already in the playlist")
                     } else {
                         // `song` borrows the provider, which the append below
-                        // mutates — hence the clone.
+                        // mutates - hence the clone.
                         self.append_song_and_finalize(song.clone());
                         Task::batch([
                             Task::done(Message::SnapTo(RelativeOffset::END)),
@@ -875,7 +866,7 @@ impl DanceInterpreter {
                     return ().into();
                 };
 
-                let mut added = 0usize;
+                let mut added = 0_usize;
                 for file in &files {
                     match read_song_info_from_filepath(file) {
                         Ok(song) => {
@@ -938,10 +929,6 @@ impl DanceInterpreter {
             }
 
             Message::BeginSongEdit(idx, field) => {
-                // A fresh session snapshots the song so Escape can roll the
-                // whole session back. Opening another field within a session
-                // commits the pending draft first (like Enter), so what was
-                // typed is never lost on a field switch.
                 if self.config_window.editing.is_none() {
                     self.config_window.edit_snapshot =
                         self.data_provider.playlist().get(idx).map(|item| {
@@ -970,8 +957,6 @@ impl DanceInterpreter {
             }
 
             Message::EndSongEdit => {
-                // Enter or click-away: write the draft into the song and end
-                // the session, expiring the Escape rollback snapshot.
                 self.commit_song_edit();
                 self.config_window.edit_snapshot = None;
                 ().into()
@@ -983,8 +968,6 @@ impl DanceInterpreter {
             }
 
             Message::CancelSongEdit => {
-                // Escape rolls the whole session back to the pre-edit values,
-                // including drafts auto-committed by field switches.
                 if let Some((idx, _)) = self.config_window.editing
                     && let Some((snapshot_idx, snapshot)) = self.config_window.edit_snapshot.take()
                     && snapshot_idx == idx
@@ -1136,17 +1119,12 @@ impl DanceInterpreter {
                 }
             },
 
-            Message::Animate => Task::none(),
-
-            Message::Noop => ().into(),
+            Message::Animate | Message::Noop => Task::none(),
         }
     }
 
-    /// Closes the active dialog, restoring pending state for the merge dialog.
     fn close_active_dialog(&mut self) -> Task<Message> {
         if let Some(DialogState::MergeStatic { old_name, .. }) = &self.config_window.active_dialog {
-            // Undo the in-progress rename (the entry's display name was edited
-            // inline while typing; reset it back to its map key).
             let _ = self.data_provider.rename_static(old_name, old_name);
         }
         self.config_window.active_dialog = None;
@@ -1380,7 +1358,6 @@ struct PersistedSettings {
     theme: Option<String>,
 }
 
-/// Name of the settings directory inside a config directory.
 const SETTINGS_DIR: &str = "danceinterpreter";
 
 /// Directory the file dialogs start in: the user's audio folder, falling back
@@ -1465,7 +1442,7 @@ fn save_theme(theme: &Theme) {
 /// Loads the theme persisted by a previous session, if any.
 fn load_saved_theme() -> Option<Theme> {
     let path = settings_dir()?.join("settings.json");
-    let json = std::fs::read_to_string(path).ok()?;
+    let json = read_to_string(path).ok()?;
     let settings: PersistedSettings = serde_json::from_str(&json).ok()?;
     settings.theme.as_deref().and_then(theme_from_name)
 }

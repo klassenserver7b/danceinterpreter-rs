@@ -30,6 +30,8 @@ network-interface = "~2.0"
 fuzzy-matcher = "~0.3"
 libmdns = { version = "~0.10", optional = true }
 image = "~0.25"
+strum = { version = "~0.28", features = ["derive"]}
+itertools = { version = "~0.16"}
 
 [dev-dependencies]
 warp = { workspace = true, features = ["websocket", "server", "test"] }

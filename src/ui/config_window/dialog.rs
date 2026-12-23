@@ -19,6 +19,8 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Length, Theme};
 use iced_aw::number_input;
+use itertools::Itertools;
+use strum::VariantArray;
 
 const DIALOG_MAX_WIDTH: f32 = 440.0;
 const DIALOG_SPACING: f32 = 18.0;
@@ -316,7 +318,7 @@ fn build_settings<'a>(
     });
 
     let backdrop_pick = pick_list(
-        Backdrop::ALL,
+        Backdrop::VARIANTS,
         Some(dance_interpreter.song_window.backdrop),
         |backdrop| Message::SongWindow(SongWindowMessage::SetBackdrop(backdrop)),
     )
@@ -504,7 +506,7 @@ fn build_playlist_chooser<'a>(
         .playlist_candidates
         .iter()
         .map(|path| PlaylistOption::new(path, &config_window.playlist_granted_folder))
-        .collect();
+        .collect_vec();
 
     let selected = config_window
         .playlist_selected
