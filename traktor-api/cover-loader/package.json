@@ -1,8 +1,6 @@
 {
   "dependencies": {
-    "@types/bonjour": "^3.5.13",
-    "@types/mdns": "^0.0.38",
-    "bonjour": "^3.5.0",
+    "bonjour-service": "^1.4.4",
     "music-metadata": "^13.6.5"
   },
   "devDependencies": {
