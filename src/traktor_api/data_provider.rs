@@ -1,5 +1,5 @@
 use crate::dataloading::dataprovider::PlaylistItem;
-use crate::dataloading::songinfo::SongInfo;
+use crate::dataloading::songinfo::{Lyrics, SongInfo};
 use crate::traktor_api::{
     AppMessage, ChannelState, DeckContentState, DeckState, MixerState, ServerMessage, State,
     StateUpdate,
@@ -11,7 +11,7 @@ use std::fmt::Display;
 use std::mem;
 use std::net::SocketAddr;
 
-pub const TRAKTOR_SERVER_DEFAULT_ADDR: &str = "127.0.0.1:8080";
+pub const TRAKTOR_SERVER_DEFAULT_ADDR: &str = "127.0.0.1:8085";
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub enum TraktorNextMode {
@@ -97,6 +97,7 @@ pub struct TraktorDataProvider {
 
     pub state: Option<State>,
     covers: HashMap<String, image::Handle>,
+    lyrics: HashMap<String, Lyrics>,
     pub cover_loader_addr: Option<SocketAddr>,
 
     sync_x_fader_is_left: bool,
@@ -124,6 +125,7 @@ impl Default for TraktorDataProvider {
 
             state: None,
             covers: HashMap::new(),
+            lyrics: HashMap::new(),
 
             sync_x_fader_is_left: true,
 
@@ -353,12 +355,19 @@ impl TraktorDataProvider {
             content.artist.clone(),
             content.genre.clone(),
             self.covers.get(&content.file_path).cloned(),
+            self.lyrics.get(&content.file_path).cloned(),
         );
 
         if song_info.album_art.is_none() {
             song_info.album_art = Self::find_by_name(playlist, &song_info)
                 .and_then(|ci| playlist.get(ci))
                 .and_then(|item| item.song.album_art.clone());
+        }
+
+        if song_info.lyrics.is_none() {
+            song_info.lyrics = Self::find_by_name(playlist, &song_info)
+                .and_then(|ci| playlist.get(ci))
+                .and_then(|item| item.song.lyrics.clone());
         }
 
         song_info
@@ -460,6 +469,12 @@ impl TraktorDataProvider {
                 let loaded_files = self.get_loaded_files();
                 self.covers.retain(|path, _| loaded_files.contains(path));
             }
+            ServerMessage::Lyrics { path, lyrics } => {
+                self.lyrics.insert(path, lyrics);
+
+                let loaded_files = self.get_loaded_files();
+                self.lyrics.retain(|path, _| loaded_files.contains(path));
+            }
             ServerMessage::Log(_) => {}
             ServerMessage::ClientChanged(addr) => {
                 self.cover_loader_addr = addr;
@@ -520,7 +535,7 @@ mod tests {
         ));
 
         provider.process_message(
-            ServerMessage::ClientChanged(Some("127.0.0.1:8080".parse().unwrap())),
+            ServerMessage::ClientChanged(Some(TRAKTOR_SERVER_DEFAULT_ADDR.parse().unwrap())),
             &[],
         );
         assert!(matches!(
@@ -582,7 +597,7 @@ mod tests {
         ));
 
         provider.process_message(
-            ServerMessage::ClientChanged(Some("127.0.0.1:8080".parse().unwrap())),
+            ServerMessage::ClientChanged(Some(TRAKTOR_SERVER_DEFAULT_ADDR.parse().unwrap())),
             &[],
         );
         assert!(matches!(
@@ -654,5 +669,142 @@ mod tests {
             }; 4],
             decks: array::from_fn(|_| deck_state.clone()),
         }
+    }
+
+    /// A state with deck A loaded from `file_path`, playing (speed 1.0) and
+    /// audible (channel volume 1.0), so it wins the deck score.
+    fn playing_deck_state(file_path: &str) -> State {
+        let mut state = get_sample_state();
+
+        state.mixer = MixerState {
+            x_fader: 0.0,
+            master_volume: 0.0,
+            cue_volume: 0.0,
+            cue_mix: 0.0,
+            mic_volume: 0.0,
+        };
+        state.channels[0] = ChannelState {
+            cue: false,
+            volume: 1.0,
+            x_fader_left: true,
+            x_fader_right: false,
+        };
+        state.decks[0] = DeckState {
+            content: DeckContentState {
+                is_loaded: true,
+                number: 1,
+                title: "Test Track".to_string(),
+                artist: "Test Artist".to_string(),
+                album: String::new(),
+                genre: "Waltz".to_string(),
+                comment: String::new(),
+                comment2: String::new(),
+                label: String::new(),
+                key: String::new(),
+                file_path: file_path.to_string(),
+                track_length: 180.0,
+                bpm: 90.0,
+            },
+            play_state: DeckPlayState {
+                timestamp: 0,
+                position: 0.0,
+                speed: 1.0,
+            },
+        };
+
+        state
+    }
+
+    fn unsynchronized_lyrics() -> Lyrics {
+        Lyrics::Unsynchronized {
+            language: "eng".to_string(),
+            description: String::new(),
+            text: "line one\nline two".to_string(),
+        }
+    }
+
+    /// Lyrics uploaded for the loaded deck's file path end up in the current
+    /// song info once the next state update recomputes it.
+    #[test]
+    fn lyrics_for_loaded_deck_reach_song_info() {
+        let (tx, _rx) = mpsc::unbounded();
+        let mut provider = TraktorDataProvider {
+            enabled: true,
+            channel: Some(tx),
+            ..Default::default()
+        };
+
+        provider.process_message(
+            ServerMessage::Connect {
+                time_offset_ms: 0,
+                initial_state: Box::new(playing_deck_state("/music/track.mp3")),
+            },
+            &[],
+        );
+        assert!(
+            provider
+                .get_song_info()
+                .is_some_and(|song| song.lyrics.is_none())
+        );
+
+        provider.process_message(
+            ServerMessage::Lyrics {
+                path: "/music/track.mp3".to_owned(),
+                lyrics: unsynchronized_lyrics(),
+            },
+            &[],
+        );
+
+        // Lyrics arrive asynchronously; a state update picks them up.
+        provider.process_message(
+            ServerMessage::Update(StateUpdate::Mixer(MixerState {
+                x_fader: 0.0,
+                master_volume: 0.0,
+                cue_volume: 0.0,
+                cue_mix: 0.0,
+                mic_volume: 0.0,
+            })),
+            &[],
+        );
+
+        assert_eq!(
+            provider.get_song_info().map(|song| &song.lyrics),
+            Some(&Some(unsynchronized_lyrics()))
+        );
+    }
+
+    /// Without an uploaded lyrics payload, the song info falls back to the
+    /// lyrics of a playlist row matching the deck by artist + title.
+    #[test]
+    fn lyrics_fall_back_to_matching_playlist_row() {
+        let (tx, _rx) = mpsc::unbounded();
+        let mut provider = TraktorDataProvider {
+            enabled: true,
+            channel: Some(tx),
+            ..Default::default()
+        };
+
+        let playlist = vec![PlaylistItem {
+            song: SongInfo {
+                title: "Test Track".to_string(),
+                artist: "Test Artist".to_string(),
+                lyrics: Some(unsynchronized_lyrics()),
+                ..SongInfo::default()
+            },
+            played: false,
+        }];
+
+        provider.process_message(
+            ServerMessage::Connect {
+                time_offset_ms: 0,
+                initial_state: Box::new(playing_deck_state("/music/track.mp3")),
+            },
+            &playlist,
+        );
+
+        assert_eq!(
+            provider.get_song_info().map(|song| &song.lyrics),
+            Some(&Some(unsynchronized_lyrics()))
+        );
     }
 }

@@ -11,6 +11,7 @@ Item {
     AppProperty { id: propVolume; path: `app.traktor.mixer.channels.${index + 1}.volume`; onValueChanged: updateState() }
     AppProperty { id: propXFaderLeft; path: `app.traktor.mixer.channels.${index + 1}.xfader_assign.left`; onValueChanged: updateState() }
     AppProperty { id: propXFaderRight; path: `app.traktor.mixer.channels.${index + 1}.xfader_assign.right`; onValueChanged: updateState() }
+
     // @formatter:on
 
     function updateState() {

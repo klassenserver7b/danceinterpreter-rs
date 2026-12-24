@@ -1,3 +1,4 @@
+use crate::dataloading::songinfo::Lyrics;
 use bytes::Bytes;
 use iced::futures::channel::mpsc;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -19,6 +20,10 @@ pub enum ServerMessage {
     CoverImage {
         path: String,
         data: Bytes,
+    },
+    Lyrics {
+        path: String,
+        lyrics: Lyrics,
     },
     ClientChanged(Option<SocketAddr>),
     Log(String),
@@ -188,4 +193,107 @@ pub(in crate::traktor_api) struct InitializeRequest {
 pub(in crate::traktor_api) struct UpdateRequest<T> {
     pub session_id: String,
     pub state: T,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dataloading::songinfo::{SynchronisedLyricsType, TimestampFormat};
+
+    /// A synchronized payload (the shape the cover-loader sends for an ID3
+    /// `SYLT` frame) deserializes and converts into the matching `Lyrics`
+    /// variant with all fields carried over.
+    #[test]
+    fn synchronized_lyrics_payload_converts() {
+        let payload: Lyrics = serde_json::from_str(
+            r#"{
+                "type": "synchronized",
+                "language": "eng",
+                "description": "",
+                "timestampFormat": 2,
+                "contentType": 1,
+                "content": [[0, "line one"], [12300, "line two"]]
+            }"#,
+        )
+        .unwrap();
+
+        let Lyrics::Synchronized {
+            language,
+            description,
+            timestamp_format,
+            content_type,
+            content,
+        } = Lyrics::from(payload)
+        else {
+            panic!("expected synchronized lyrics");
+        };
+
+        assert_eq!(language, "eng");
+        assert_eq!(description, "");
+        assert_eq!(timestamp_format, TimestampFormat::Ms);
+        assert_eq!(content_type, SynchronisedLyricsType::Lyrics);
+        assert_eq!(
+            content,
+            vec![(0, "line one".to_owned()), (12300, "line two".to_owned())]
+        );
+    }
+
+    /// An unsynchronized payload (the shape the cover-loader sends for an ID3
+    /// `USLT` frame) deserializes and converts into the matching `Lyrics`
+    /// variant.
+    #[test]
+    fn unsynchronized_lyrics_payload_converts() {
+        let payload: Lyrics = serde_json::from_str(
+            r#"{
+                "type": "unsynchronized",
+                "language": "eng",
+                "description": "",
+                "text": "line one\nline two"
+            }"#,
+        )
+        .unwrap();
+
+        let Lyrics::Unsynchronized {
+            language,
+            description: _,
+            text,
+        } = payload
+        else {
+            panic!("expected unsynchronized lyrics");
+        };
+
+        assert_eq!(language, "eng");
+        assert_eq!(text, "line one\nline two");
+    }
+
+    /// Raw `SYLT` numbers map onto the `id3` crate enums; unknown values fall
+    /// back to the closest default instead of failing.
+    #[test]
+    fn synchronized_lyrics_payload_maps_raw_enum_values() {
+        let payload: Lyrics = serde_json::from_str(
+            r#"{
+                "type": "synchronized",
+                "language": "ger",
+                "description": "",
+                "timestampFormat": 1,
+                "contentType": 6,
+                "content": [[7, "syllable"]]
+            }"#,
+        )
+        .unwrap();
+
+        let Lyrics::Synchronized {
+            language: _,
+            description: _,
+            timestamp_format,
+            content_type,
+            content: _,
+        } = payload
+        else {
+            panic!("expected synchronized lyrics");
+        };
+
+        assert_eq!(timestamp_format, TimestampFormat::Mpeg);
+        assert_eq!(content_type, SynchronisedLyricsType::Trivia);
+    }
 }
