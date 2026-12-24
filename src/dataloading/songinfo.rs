@@ -7,6 +7,7 @@ pub struct SongInfo {
     pub artist: String,
     pub dance: String,
     pub album_art: Option<image::Handle>,
+    pub lyrics: Option<Lyrics>,
 }
 
 impl SongInfo {
@@ -16,6 +17,7 @@ impl SongInfo {
         artist: String,
         dance: String,
         album_art: Option<image::Handle>,
+        lyrics: Option<Lyrics>,
     ) -> Self {
         Self {
             track_number,
@@ -23,6 +25,13 @@ impl SongInfo {
             artist,
             dance,
             album_art,
+            lyrics,
         }
     }
+}
+
+#[derive(Debug, Clone, Ord, PartialOrd, Eq, PartialEq)]
+pub enum Lyrics {
+    Unsynchronized(id3::frame::Lyrics),
+    Synchronized(id3::frame::SynchronisedLyrics),
 }

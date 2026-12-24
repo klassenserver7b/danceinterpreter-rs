@@ -1,13 +1,16 @@
 //! Dummy Traktor client for manually testing ui elements like the connection indicator
 //!
 //! Run the app first, enable the server in the sidebar, then:
-//!     cargo run --example dummy_traktor_client                  # 127.0.0.1:8080
+//!     cargo run --example dummy_traktor_client                  # 127.0.0.1:8085
 
 use tokio_tungstenite::tungstenite::connect;
+pub const TRAKTOR_SERVER_DEFAULT_ADDR: &str = "127.0.0.1:8085";
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let addr = args.next().unwrap_or_else(|| "127.0.0.1:8080".to_owned());
+    let addr = args
+        .next()
+        .unwrap_or_else(|| TRAKTOR_SERVER_DEFAULT_ADDR.to_owned());
 
     let url = format!("ws://{addr}/cover");
     println!("connecting dummy client to {url} (Ctrl-C to stop)");

@@ -1,6 +1,6 @@
 use crate::async_utils::DroppingOnce;
 use crate::traktor_api::model::{
-    AppMessage, ConnectionResponse, InitializeRequest, ServerMessage, UpdateRequest,
+    AppMessage, ConnectionResponse, InitializeRequest, LyricsPayload, ServerMessage, UpdateRequest,
 };
 use crate::traktor_api::{ID, StateUpdate};
 use bytes::Bytes;
@@ -82,25 +82,26 @@ impl TraktorServer {
         self.queue.clear();
     }
 
-    fn get_required_images(&self) -> Vec<String> {
-        let mut required_images: Vec<String> = self
+    fn get_loaded_deck_files(&self) -> Vec<String> {
+        let mut loaded_files: Vec<String> = self
             .deck_files
             .iter()
             .filter(|&f| !f.is_empty())
             .map(ToOwned::to_owned)
             .collect();
-        required_images.dedup();
+        loaded_files.dedup();
 
-        required_images
+        loaded_files
     }
 
     async fn on_update_deck_files(&mut self) {
-        let required_images = self.get_required_images();
+        let loaded_deck_files = self.get_loaded_deck_files();
 
-        self.loaded_images.retain(|i| required_images.contains(i));
-        self.pending_images.retain(|i| required_images.contains(i));
+        self.loaded_images.retain(|i| loaded_deck_files.contains(i));
+        self.pending_images
+            .retain(|i| loaded_deck_files.contains(i));
 
-        let new_images = required_images
+        let new_images = loaded_deck_files
             .iter()
             .filter(|&i| !self.loaded_images.contains(i) && !self.pending_images.contains(i));
 
@@ -183,7 +184,7 @@ impl TraktorServer {
             return StatusCode::BAD_REQUEST;
         }
 
-        if !self.get_required_images().contains(&path) {
+        if !self.get_loaded_deck_files().contains(&path) {
             return StatusCode::OK;
         }
 
@@ -196,6 +197,21 @@ impl TraktorServer {
 
         self.send_message(ServerMessage::CoverImage { path, data })
             .await;
+        StatusCode::ACCEPTED
+    }
+
+    async fn handle_lyrics(&mut self, path: String, lyrics: LyricsPayload) -> StatusCode {
+        if !self.get_loaded_deck_files().contains(&path) {
+            return StatusCode::OK;
+        }
+
+        println!("lyrics received for \"{path}\"");
+
+        self.send_message(ServerMessage::Lyrics {
+            path,
+            lyrics: lyrics.into(),
+        })
+        .await;
         StatusCode::ACCEPTED
     }
 
@@ -238,7 +254,8 @@ impl TraktorServer {
                     .or(Self::route_init(state.clone()))
                     .or(Self::route_update(state.clone()))
                     .or(Self::route_log(state.clone()))
-                    .or(Self::route_cover(state)),
+                    .or(Self::route_cover(state.clone()))
+                    .or(Self::route_lyrics(state)),
             )
             .map(|(), reply| reply)
     }
@@ -383,6 +400,32 @@ impl TraktorServer {
                 },
             ))
             .unify()
+    }
+
+    fn route_lyrics(
+        state: Arc<Mutex<Self>>,
+    ) -> impl Filter<Extract = (impl warp::Reply,), Error = warp::Rejection> + Clone + use<> {
+        warp::path!("lyrics")
+            .and(warp::post())
+            .and(Self::with_state(state))
+            .and(Self::json_body())
+            .and(warp::query::<HashMap<String, String>>())
+            .then(
+                async |state: Arc<Mutex<Self>>,
+                       lyrics: LyricsPayload,
+                       query: HashMap<String, String>| {
+                    match query.get("path") {
+                        Some(path) => {
+                            state
+                                .lock()
+                                .await
+                                .handle_lyrics(path.to_owned(), lyrics)
+                                .await
+                        }
+                        None => StatusCode::BAD_REQUEST,
+                    }
+                },
+            )
     }
 
     fn route_cover(
@@ -660,11 +703,13 @@ mod tests {
         let res2 = warp::test::request().path("/update").reply(&filter).await;
         let res3 = warp::test::request().path("/log").reply(&filter).await;
         let res4 = warp::test::request().path("/cover").reply(&filter).await;
+        let res5 = warp::test::request().path("/lyrics").reply(&filter).await;
 
         assert_eq!(res1.status(), 404);
         assert_eq!(res2.status(), 404);
         assert_eq!(res3.status(), 404);
         assert_eq!(res4.status(), 404);
+        assert_eq!(res5.status(), 404);
     }
 
     /// After reconnect the session_id is non-empty and /connect returns it.
@@ -1007,6 +1052,155 @@ mod tests {
             .method("POST")
             .path("/cover") // no ?path=...
             .body(b"data".as_slice())
+            .reply(&filter)
+            .await;
+
+        assert_eq!(res.status(), 400);
+    }
+
+    // -- /lyrics endpoint --
+
+    /// JSON bodies for the /lyrics endpoint, mirroring what the cover-loader
+    /// uploads for ID3 SYLT and USLT frames.
+    fn lyrics_body_synchronized() -> serde_json::Value {
+        json!({
+            "type": "synchronized",
+            "language": "eng",
+            "description": "",
+            "timestampFormat": 2,
+            "contentType": 1,
+            "content": [[0, "line one"], [12300, "line two"]]
+        })
+    }
+
+    fn lyrics_body_unsynchronized() -> serde_json::Value {
+        json!({
+            "type": "unsynchronized",
+            "language": "eng",
+            "description": "",
+            "text": "line one\nline two"
+        })
+    }
+
+    /// A POST /lyrics for a required file path emits a Lyrics message and
+    /// returns 202 Accepted.
+    #[tokio::test]
+    async fn lyrics_upload_for_required_path_emits_lyrics_message() {
+        let (state, mut rx) = new_state();
+        state.lock().await.reconnect(false);
+        let session_id = state.lock().await.session_id.clone();
+        let filter = TraktorServer::routes(state);
+
+        warp::test::request()
+            .method("POST")
+            .path("/init")
+            .json(&init_body(&session_id, "/music/track.mp3"))
+            .reply(&filter)
+            .await;
+        let _ = recv_msg(&mut rx).await; // discard Connect
+
+        let res = warp::test::request()
+            .method("POST")
+            .path("/lyrics?path=/music/track.mp3")
+            .json(&lyrics_body_synchronized())
+            .reply(&filter)
+            .await;
+
+        assert_eq!(res.status(), 202);
+        let msg = recv_msg(&mut rx).await;
+        assert!(matches!(msg, ServerMessage::Lyrics { path, .. } if path == "/music/track.mp3"));
+    }
+
+    /// The payload variant is preserved: an unsynchronized upload arrives as
+    /// an unsynchronized Lyrics message.
+    #[tokio::test]
+    async fn lyrics_upload_preserves_unsynchronized_variant() {
+        let (state, mut rx) = new_state();
+        state.lock().await.reconnect(false);
+        let session_id = state.lock().await.session_id.clone();
+        let filter = TraktorServer::routes(state);
+
+        warp::test::request()
+            .method("POST")
+            .path("/init")
+            .json(&init_body(&session_id, "/music/track.mp3"))
+            .reply(&filter)
+            .await;
+        let _ = recv_msg(&mut rx).await; // discard Connect
+
+        warp::test::request()
+            .method("POST")
+            .path("/lyrics?path=/music/track.mp3")
+            .json(&lyrics_body_unsynchronized())
+            .reply(&filter)
+            .await;
+
+        let msg = recv_msg(&mut rx).await;
+        assert!(matches!(
+            msg,
+            ServerMessage::Lyrics {
+                lyrics: crate::dataloading::songinfo::Lyrics::Unsynchronized(_),
+                ..
+            }
+        ));
+    }
+
+    /// A lyrics upload for a path that is not loaded on any deck returns 200
+    /// OK and no message is emitted.
+    #[tokio::test]
+    async fn lyrics_upload_for_unknown_path_returns_200_no_message() {
+        let (state, mut rx) = new_state();
+        state.lock().await.reconnect(false);
+        let session_id = state.lock().await.session_id.clone();
+        let filter = TraktorServer::routes(state);
+
+        warp::test::request()
+            .method("POST")
+            .path("/init")
+            .json(&init_body(&session_id, ""))
+            .reply(&filter)
+            .await;
+        let _ = recv_msg(&mut rx).await;
+
+        let res = warp::test::request()
+            .method("POST")
+            .path("/lyrics?path=/music/not-loaded.mp3")
+            .json(&lyrics_body_synchronized())
+            .reply(&filter)
+            .await;
+
+        assert_eq!(res.status(), 200);
+        assert_no_msg(&mut rx).await;
+    }
+
+    /// A body that does not deserialize into a lyrics payload returns 400.
+    #[tokio::test]
+    async fn lyrics_upload_invalid_body_returns_400() {
+        let (state, _rx) = new_state();
+        state.lock().await.reconnect(false);
+        let filter = TraktorServer::routes(state);
+
+        let res = warp::test::request()
+            .method("POST")
+            .path("/lyrics?path=/music/track.mp3")
+            .json(&json!({})) // missing "type" tag
+            .reply(&filter)
+            .await;
+
+        assert_eq!(res.status(), 400);
+    }
+
+    /// Missing `path` query parameter returns 400.
+    #[tokio::test]
+    async fn lyrics_upload_missing_path_query_param_returns_400() {
+        let (state, _rx) = new_state();
+        state.lock().await.reconnect(false);
+        let filter = TraktorServer::routes(state);
+
+        let res = warp::test::request()
+            .method("POST")
+            .path("/lyrics") // no ?path=...
+            .json(&lyrics_body_synchronized())
             .reply(&filter)
             .await;
 
