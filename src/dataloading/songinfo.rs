@@ -44,7 +44,7 @@ pub enum Lyrics {
         language: String,
         description: String,
         timestamp_format: TimestampFormat,
-        content_type: SynchronisedLyricsType,
+        content_type: SynchronizedLyricsType,
         content: Vec<(u32, String)>,
     },
 
@@ -62,7 +62,7 @@ impl From<id3::frame::SynchronisedLyrics> for Lyrics {
             language: value.lang,
             description: value.description,
             timestamp_format: TimestampFormat::from(value.timestamp_format),
-            content_type: SynchronisedLyricsType::from(value.content_type),
+            content_type: SynchronizedLyricsType::from(value.content_type),
             content: value.content,
         }
     }
@@ -78,11 +78,11 @@ impl From<id3::frame::Lyrics> for Lyrics {
     }
 }
 
-/// The type of a synchronised lyric line.
+/// The type of a synchronized lyric line.
 #[derive(Deserialize, Copy, Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, FromRepr)]
 #[repr(u8)]
 #[serde(try_from = "u8")]
-pub enum SynchronisedLyricsType {
+pub enum SynchronizedLyricsType {
     // Is other.
     Other = 0,
     // Is lyrics.
@@ -99,7 +99,7 @@ pub enum SynchronisedLyricsType {
     Trivia = 6,
 }
 
-impl From<id3::frame::SynchronisedLyricsType> for SynchronisedLyricsType {
+impl From<id3::frame::SynchronisedLyricsType> for SynchronizedLyricsType {
     fn from(value: id3::frame::SynchronisedLyricsType) -> Self {
         match value {
             id3::frame::SynchronisedLyricsType::Other => Self::Other,
@@ -113,7 +113,7 @@ impl From<id3::frame::SynchronisedLyricsType> for SynchronisedLyricsType {
     }
 }
 
-impl TryFrom<u8> for SynchronisedLyricsType {
+impl TryFrom<u8> for SynchronizedLyricsType {
     type Error = String;
     fn try_from(value: u8) -> Result<Self, Self::Error> {
         Self::from_repr(value).ok_or_else(|| "Invalid repr".to_owned())

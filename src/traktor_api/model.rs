@@ -198,7 +198,7 @@ pub(in crate::traktor_api) struct UpdateRequest<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dataloading::songinfo::{SynchronisedLyricsType, TimestampFormat};
+    use crate::dataloading::songinfo::{SynchronizedLyricsType, TimestampFormat};
 
     /// A synchronized payload (the shape the cover-loader sends for an ID3
     /// `SYLT` frame) deserializes and converts into the matching `Lyrics`
@@ -231,7 +231,7 @@ mod tests {
         assert_eq!(language, "eng");
         assert_eq!(description, "");
         assert_eq!(timestamp_format, TimestampFormat::Ms);
-        assert_eq!(content_type, SynchronisedLyricsType::Lyrics);
+        assert_eq!(content_type, SynchronizedLyricsType::Lyrics);
         assert_eq!(
             content,
             vec![(0, "line one".to_owned()), (12300, "line two".to_owned())]
@@ -294,6 +294,6 @@ mod tests {
         };
 
         assert_eq!(timestamp_format, TimestampFormat::Mpeg);
-        assert_eq!(content_type, SynchronisedLyricsType::Trivia);
+        assert_eq!(content_type, SynchronizedLyricsType::Trivia);
     }
 }
