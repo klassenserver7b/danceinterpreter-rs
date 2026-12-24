@@ -1,4 +1,4 @@
-const ENDPOINT = "http://localhost:8080/";
+const ENDPOINT = "http://localhost:8085/";
 
 function sendUpdate(id, data) {
     log(`${id} update (${JSON.stringify(data)})`);
