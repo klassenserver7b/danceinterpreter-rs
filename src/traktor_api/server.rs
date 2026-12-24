@@ -1,6 +1,7 @@
 use crate::async_utils::DroppingOnce;
+use crate::dataloading::songinfo::Lyrics;
 use crate::traktor_api::model::{
-    AppMessage, ConnectionResponse, InitializeRequest, LyricsPayload, ServerMessage, UpdateRequest,
+    AppMessage, ConnectionResponse, InitializeRequest, ServerMessage, UpdateRequest,
 };
 use crate::traktor_api::{ID, StateUpdate};
 use bytes::Bytes;
@@ -200,18 +201,15 @@ impl TraktorServer {
         StatusCode::ACCEPTED
     }
 
-    async fn handle_lyrics(&mut self, path: String, lyrics: LyricsPayload) -> StatusCode {
+    async fn handle_lyrics(&mut self, path: String, lyrics: Lyrics) -> StatusCode {
         if !self.get_loaded_deck_files().contains(&path) {
             return StatusCode::OK;
         }
 
         println!("lyrics received for \"{path}\"");
 
-        self.send_message(ServerMessage::Lyrics {
-            path,
-            lyrics: lyrics.into(),
-        })
-        .await;
+        self.send_message(ServerMessage::Lyrics { path, lyrics })
+            .await;
         StatusCode::ACCEPTED
     }
 
@@ -411,9 +409,7 @@ impl TraktorServer {
             .and(Self::json_body())
             .and(warp::query::<HashMap<String, String>>())
             .then(
-                async |state: Arc<Mutex<Self>>,
-                       lyrics: LyricsPayload,
-                       query: HashMap<String, String>| {
+                async |state: Arc<Mutex<Self>>, lyrics: Lyrics, query: HashMap<String, String>| {
                     match query.get("path") {
                         Some(path) => {
                             state
@@ -1139,7 +1135,11 @@ mod tests {
         assert!(matches!(
             msg,
             ServerMessage::Lyrics {
-                lyrics: crate::dataloading::songinfo::Lyrics::Unsynchronized(_),
+                lyrics: crate::dataloading::songinfo::Lyrics::Unsynchronized {
+                    language: _,
+                    description: _,
+                    text: _
+                },
                 ..
             }
         ));
