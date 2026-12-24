@@ -716,11 +716,11 @@ mod tests {
     }
 
     fn unsynchronized_lyrics() -> Lyrics {
-        Lyrics::Unsynchronized(id3::frame::Lyrics {
-            lang: "eng".to_string(),
+        Lyrics::Unsynchronized {
+            language: "eng".to_string(),
             description: String::new(),
             text: "line one\nline two".to_string(),
-        })
+        }
     }
 
     /// Lyrics uploaded for the loaded deck's file path end up in the current

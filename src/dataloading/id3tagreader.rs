@@ -18,8 +18,8 @@ pub fn read_song_info_from_filepath(file: impl AsRef<Path>) -> Result<SongInfo> 
 
     // Prefer synchronized Lyrics if available, else unsynchronized or None
     let lyrics = tag.synchronised_lyrics().next().cloned().map_or_else(
-        || tag.lyrics().next().cloned().map(Lyrics::Unsynchronized),
-        |sl| Some(Lyrics::Synchronized(sl)),
+        || tag.lyrics().next().cloned().map(Lyrics::from),
+        |sl| Some(Lyrics::from(sl)),
     );
 
     Ok(SongInfo::new(

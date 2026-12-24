@@ -130,9 +130,9 @@ function getLyricsFrom(metadata: IAudioMetadata): LyricsPayload | null {
 		return {
 			type: "synchronized",
 			language: synchronized.language ?? "",
-			description: synchronized.descriptor ?? "",
 			timestampFormat: synchronized.timeStampFormat ?? TimestampFormat.milliseconds,
 			contentType: synchronized.contentType ?? LyricsContentType.lyrics,
+			description: synchronized.descriptor ?? "",
 			content: synchronized.syncText
 				.filter((part): part is { text: string; timestamp: number } => typeof part.timestamp === "number")
 				.map((part): [number, string] => [part.timestamp, part.text])
@@ -186,8 +186,6 @@ while (true) {
 		const ws = new WebSocket(`ws://${endpoint}/cover`);
 		let connected = false;
 
-		// Assigned in the "open" listener below; definite-assignment keeps the
-		// declared union visible to control flow analysis.
 		let server!: Bun.Server<any> | null;
 
 		ws.addEventListener("open", () => {

@@ -1,7 +1,6 @@
 use crate::dataloading::songinfo::Lyrics;
 use bytes::Bytes;
 use iced::futures::channel::mpsc;
-use id3::frame::{SynchronisedLyrics, SynchronisedLyricsType, TimestampFormat};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::net::SocketAddr;
 
@@ -196,83 +195,17 @@ pub(in crate::traktor_api) struct UpdateRequest<T> {
     pub state: T,
 }
 
-/// Lyrics uploaded by the cover-loader, mirroring the entries `music-metadata`
-/// reports in `common.lyrics` for ID3 `SYLT` and `USLT` frames.
-#[derive(Debug, Deserialize, Clone)]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub(in crate::traktor_api) enum LyricsPayload {
-    /// Synchronized lyrics (ID3 `SYLT`), one `(timestamp, text)` pair per line.
-    Synchronized {
-        language: String,
-        description: String,
-        /// `1` = MPEG frames, `2` = milliseconds (see the `ID3v2` `SYLT` spec).
-        timestamp_format: u8,
-        /// `0` = other, `1` = lyrics, `2` = text transcription, …
-        content_type: u8,
-        content: Vec<(u32, String)>,
-    },
-    /// Unsynchronized lyrics (ID3 `USLT`), plain text.
-    Unsynchronized {
-        language: String,
-        description: String,
-        text: String,
-    },
-}
-
-impl From<LyricsPayload> for Lyrics {
-    fn from(payload: LyricsPayload) -> Self {
-        match payload {
-            LyricsPayload::Synchronized {
-                language,
-                description,
-                timestamp_format,
-                content_type,
-                content,
-            } => Self::Synchronized(SynchronisedLyrics {
-                lang: language,
-                description,
-                timestamp_format: match timestamp_format {
-                    1 => TimestampFormat::Mpeg,
-                    _ => TimestampFormat::Ms,
-                },
-                content_type: match content_type {
-                    1 => SynchronisedLyricsType::Lyrics,
-                    2 => SynchronisedLyricsType::Transcription,
-                    3 => SynchronisedLyricsType::PartName,
-                    4 => SynchronisedLyricsType::Event,
-                    5 => SynchronisedLyricsType::Chord,
-                    6 => SynchronisedLyricsType::Trivia,
-                    _ => SynchronisedLyricsType::Other,
-                },
-                content,
-            }),
-            LyricsPayload::Unsynchronized {
-                language,
-                description,
-                text,
-            } => Self::Unsynchronized(id3::frame::Lyrics {
-                lang: language,
-                description,
-                text,
-            }),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dataloading::songinfo::{SynchronisedLyricsType, TimestampFormat};
 
     /// A synchronized payload (the shape the cover-loader sends for an ID3
     /// `SYLT` frame) deserializes and converts into the matching `Lyrics`
     /// variant with all fields carried over.
     #[test]
     fn synchronized_lyrics_payload_converts() {
-        let payload: LyricsPayload = serde_json::from_str(
+        let payload: Lyrics = serde_json::from_str(
             r#"{
                 "type": "synchronized",
                 "language": "eng",
@@ -284,16 +217,23 @@ mod tests {
         )
         .unwrap();
 
-        let Lyrics::Synchronized(sylt) = Lyrics::from(payload) else {
+        let Lyrics::Synchronized {
+            language,
+            description,
+            timestamp_format,
+            content_type,
+            content,
+        } = Lyrics::from(payload)
+        else {
             panic!("expected synchronized lyrics");
         };
 
-        assert_eq!(sylt.lang, "eng");
-        assert_eq!(sylt.description, "");
-        assert_eq!(sylt.timestamp_format, TimestampFormat::Ms);
-        assert_eq!(sylt.content_type, SynchronisedLyricsType::Lyrics);
+        assert_eq!(language, "eng");
+        assert_eq!(description, "");
+        assert_eq!(timestamp_format, TimestampFormat::Ms);
+        assert_eq!(content_type, SynchronisedLyricsType::Lyrics);
         assert_eq!(
-            sylt.content,
+            content,
             vec![(0, "line one".to_owned()), (12300, "line two".to_owned())]
         );
     }
@@ -303,7 +243,7 @@ mod tests {
     /// variant.
     #[test]
     fn unsynchronized_lyrics_payload_converts() {
-        let payload: LyricsPayload = serde_json::from_str(
+        let payload: Lyrics = serde_json::from_str(
             r#"{
                 "type": "unsynchronized",
                 "language": "eng",
@@ -313,19 +253,24 @@ mod tests {
         )
         .unwrap();
 
-        let Lyrics::Unsynchronized(uslt) = Lyrics::from(payload) else {
+        let Lyrics::Unsynchronized {
+            language,
+            description: _,
+            text,
+        } = payload
+        else {
             panic!("expected unsynchronized lyrics");
         };
 
-        assert_eq!(uslt.lang, "eng");
-        assert_eq!(uslt.text, "line one\nline two");
+        assert_eq!(language, "eng");
+        assert_eq!(text, "line one\nline two");
     }
 
     /// Raw `SYLT` numbers map onto the `id3` crate enums; unknown values fall
     /// back to the closest default instead of failing.
     #[test]
     fn synchronized_lyrics_payload_maps_raw_enum_values() {
-        let payload: LyricsPayload = serde_json::from_str(
+        let payload: Lyrics = serde_json::from_str(
             r#"{
                 "type": "synchronized",
                 "language": "ger",
@@ -337,11 +282,18 @@ mod tests {
         )
         .unwrap();
 
-        let Lyrics::Synchronized(sylt) = Lyrics::from(payload) else {
+        let Lyrics::Synchronized {
+            language: _,
+            description: _,
+            timestamp_format,
+            content_type,
+            content: _,
+        } = payload
+        else {
             panic!("expected synchronized lyrics");
         };
 
-        assert_eq!(sylt.timestamp_format, TimestampFormat::Mpeg);
-        assert_eq!(sylt.content_type, SynchronisedLyricsType::Trivia);
+        assert_eq!(timestamp_format, TimestampFormat::Mpeg);
+        assert_eq!(content_type, SynchronisedLyricsType::Trivia);
     }
 }
