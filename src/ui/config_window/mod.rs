@@ -3,6 +3,7 @@
 //! the quick-show bar, toasts and modal dialogs.
 
 pub mod dialog;
+pub mod lyrics_card;
 pub mod nav_sidebar;
 pub mod playlist_view;
 pub mod right_column;

@@ -388,6 +388,7 @@ fn build_help() -> (
     let shortcuts: &[(&str, &str)] = &[
         ("Next song", "Space / \u{2192}"),
         ("Previous song", "\u{2190}"),
+        ("Step lyric line", "\u{2191} / \u{2193}"),
         ("Blank display", "End"),
         ("Song window fullscreen", "F11"),
         ("Find a song", "Ctrl+F"),

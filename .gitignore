@@ -26,5 +26,6 @@ flatpak/
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 
+interview/
 pics/
 resources/main/pics

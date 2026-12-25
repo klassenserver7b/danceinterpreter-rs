@@ -1,6 +1,8 @@
-//! Right rail: the "now playing", "coming up next" and "DJ Connector" cards.
+//! Right rail: the "now playing", "coming up next", "DJ Connector" and
+//! "Lyrics" cards.
 
 use crate::dataloading::dataprovider::{ItemChange, ItemSource};
+use crate::ui::config_window::lyrics_card;
 use crate::ui::config_window::source_tag_right;
 use crate::ui::config_window::traktor_card;
 use crate::ui::theme::{self, pad4, text_size};
@@ -20,6 +22,7 @@ pub fn build<'a>(
         build_now_playing(dance_interpreter),
         build_up_next(dance_interpreter),
         traktor_card::build(dance_interpreter, config_window),
+        lyrics_card::build(dance_interpreter),
     ]
     .spacing(19)
     .width(Length::Fill);

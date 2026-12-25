@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::fmt::Display;
 use std::mem;
 use std::net::SocketAddr;
+use std::time::Instant;
 
 pub const TRAKTOR_SERVER_DEFAULT_ADDR: &str = "127.0.0.1:8085";
 
@@ -107,6 +108,12 @@ pub struct TraktorDataProvider {
     cached_sync_action: TraktorSyncAction,
     should_scroll: bool,
 
+    /// Local arrival time of each deck's latest play-state update, for
+    /// interpolating the playback position at view time.
+    play_state_at: [Option<Instant>; 4],
+    /// Deck currently driving the song info, if any.
+    current_deck: Option<usize>,
+
     pub debug_logging: bool,
 }
 
@@ -134,6 +141,9 @@ impl Default for TraktorDataProvider {
             cached_sync_action: TraktorSyncAction::Relative(0),
             should_scroll: false,
 
+            play_state_at: [None; 4],
+            current_deck: None,
+
             cover_loader_addr: None,
 
             debug_logging: false,
@@ -146,6 +156,8 @@ impl TraktorDataProvider {
         self.enabled = enabled;
         self.cover_loader_addr = None;
         self.state = None;
+        self.play_state_at = [None; 4];
+        self.current_deck = None;
     }
     pub fn is_ready(&self) -> bool {
         self.enabled && self.channel.as_ref().is_some_and(|c| !c.is_closed())
@@ -154,6 +166,7 @@ impl TraktorDataProvider {
     pub fn reconnect(&mut self) {
         self.state = None;
         self.sync_x_fader_is_left = true;
+        self.play_state_at = [None; 4];
         self.update_song_info(&[]);
 
         self.send_message(AppMessage::Reconnect {
@@ -179,6 +192,36 @@ impl TraktorDataProvider {
         }
 
         self.cached_song_info.as_ref()
+    }
+
+    /// Interpolated playback position of the deck driving the current song,
+    /// in milliseconds: `position + elapsed × speed` since the deck's
+    /// latest play-state update — frozen while paused, clamped to the track
+    /// length. `None` while no deck drives the song info (disconnected,
+    /// muted out, nothing loaded).
+    pub fn get_playback_position_ms(&self) -> Option<f64> {
+        if !self.is_ready() {
+            return None;
+        }
+
+        let state = self.state.as_ref()?;
+        let deck_index = self.current_deck?;
+        let deck = state.decks.get(deck_index)?;
+        let elapsed_secs = self
+            .play_state_at
+            .get(deck_index)
+            .copied()
+            .flatten()
+            .map_or(0.0, |at| at.elapsed().as_secs_f64());
+
+        Some(
+            interpolate_position(
+                deck.play_state.position,
+                deck.play_state.speed,
+                elapsed_secs,
+                deck.content.track_length,
+            ) * 1000.0,
+        )
     }
 
     pub fn get_next_song_info(&self) -> Option<&SongInfo> {
@@ -220,6 +263,7 @@ impl TraktorDataProvider {
     fn update_song_info(&mut self, playlist: &[PlaylistItem]) {
         let old_song_info = self.cached_song_info.take();
         self.cached_next_song_info = None;
+        self.current_deck = None;
 
         if !self.is_ready() {
             return;
@@ -245,6 +289,7 @@ impl TraktorDataProvider {
         } else {
             return;
         };
+        self.current_deck = Some(max_index);
 
         let content = &state.decks[max_index].content;
         let channel = &state.channels[max_index];
@@ -418,6 +463,7 @@ impl TraktorDataProvider {
             ServerMessage::Connect { initial_state, .. } => {
                 self.sync_x_fader_is_left = initial_state.mixer.x_fader < 0.5;
                 self.state = Some(*initial_state);
+                self.play_state_at = [Some(Instant::now()); 4];
                 self.update_song_info(playlist);
             }
             ServerMessage::Update(update) => {
@@ -457,6 +503,10 @@ impl TraktorDataProvider {
                                 TraktorSyncAction::Relative(offset)
                             }
                         };
+                    }
+
+                    if let StateUpdate::DeckPlayState(id, _) = &update {
+                        self.play_state_at[*id as usize] = Some(Instant::now());
                     }
 
                     state.apply_update(update);
@@ -510,6 +560,19 @@ impl TraktorDataProvider {
     }
 }
 
+/// Playback position interpolation: frozen while paused or scratching
+/// backwards (`speed <= 0`), never negative, never past the track length.
+const fn interpolate_position(
+    position: f64,
+    speed: f64,
+    elapsed_secs: f64,
+    track_length: f64,
+) -> f64 {
+    elapsed_secs
+        .mul_add(speed.max(0.0), position)
+        .clamp(0.0, track_length.max(0.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -548,6 +611,28 @@ mod tests {
             provider.get_connection_state(),
             ConnectionState::Disconnected
         ));
+    }
+
+    /// Playback position interpolation: playing decks advance with elapsed
+    /// time, paused or backwards-scratching decks freeze, and the result is
+    /// clamped to `[0, track_length]`.
+    #[test]
+    fn position_interpolation_advances_freezes_and_clamps() {
+        let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} vs {b}");
+
+        // Playing: advances with elapsed time.
+        close(interpolate_position(10.0, 1.0, 5.0, 100.0), 15.0);
+        close(interpolate_position(10.0, 1.41, 10.0, 100.0), 24.1);
+
+        // Paused: frozen at the last reported position.
+        close(interpolate_position(10.0, 0.0, 60.0, 100.0), 10.0);
+
+        // Scratching backwards never rewinds past the last update.
+        close(interpolate_position(10.0, -2.0, 5.0, 100.0), 10.0);
+
+        // Clamped to the track length and to zero.
+        close(interpolate_position(99.0, 1.0, 10.0, 100.0), 100.0);
+        close(interpolate_position(1.0, 1.0, 10.0, 0.0), 0.0);
     }
 
     /// After receiving a [Connect](ServerMessage::Connect) message, the provider should be in the [Traktor](ConnectionState::Traktor) state.

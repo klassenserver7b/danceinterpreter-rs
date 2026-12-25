@@ -10,8 +10,11 @@ use crate::dataloading::dataprovider::{
     DataProvider, ItemChange, ItemSource, SongDataEdit, SubmitStaticResult,
 };
 use crate::dataloading::id3tagreader::read_song_info_from_filepath;
+use crate::dataloading::lyrics::{
+    LyricsViewMode, current_line_index, normalize_lyrics, resolve_lyrics_mode, step_manual_index,
+};
 use crate::dataloading::m3uloader::{PlaylistLoad, load_tag_data_from_m3u};
-use crate::dataloading::songinfo::SongInfo;
+use crate::dataloading::songinfo::{Lyrics, SongInfo};
 use crate::traktor_api::{ServerMessage, StateUpdate, TraktorMessage, TraktorSyncAction};
 use crate::ui::config_window::toast;
 use crate::ui::config_window::{
@@ -99,6 +102,9 @@ pub enum SongWindowMessage {
     EnableNextDance(bool),
     ChangeScale(f32),
     SetBackdrop(Backdrop),
+    SetLyricsVisible(bool),
+    SetLyricsAutoscroll(bool),
+    LyricsStepBy(isize),
 }
 
 #[derive(Debug, Clone)]
@@ -169,6 +175,7 @@ pub enum Message {
     AddAudioFiles,
 
     UpdateTraktorPresets,
+    RefreshLyrics,
 
     FileDropped(PathBuf),
     ItemChanged(ItemChange),
@@ -340,7 +347,9 @@ impl DanceInterpreter {
         if skipped > 0 && in_flatpak() && is_document_portal_path(path) {
             summary.push_str(" \u{2014} entries outside the granted folder cannot be read");
         }
-        toast::task(summary)
+        // A fresh playlist changes the current item; the lyric anchors
+        // follow.
+        Task::batch([toast::task(summary), Task::done(Message::RefreshLyrics)])
     }
 
     /// Loads a m3u and installs it as the current playlist.
@@ -559,7 +568,17 @@ impl DanceInterpreter {
                 {
                     self.config_window.toast = None;
                 }
-                ().into()
+
+                // While lyrics auto-sync (or a pending auto anchor awaits
+                // its manual handover), the tick doubles as the lyric
+                // refresh: it stores the auto-driven current line and
+                // degrades to the manual anchor when the live position
+                // drops out.
+                if self.lyrics_auto_active() || self.song_window.lyrics_auto_index.is_some() {
+                    Task::done(Message::RefreshLyrics)
+                } else {
+                    ().into()
+                }
             }
 
             Message::OpenDialog(state) => {
@@ -807,9 +826,12 @@ impl DanceInterpreter {
 
                         self.cancel_song_edit();
                         self.data_provider.delete_item(&item);
-                        toast::task(format!(
-                            "Deleted \u{201C}{name}\u{201D} \u{00B7} Ctrl+Z to undo"
-                        ))
+                        Task::batch([
+                            toast::task(format!(
+                                "Deleted \u{201C}{name}\u{201D} \u{00B7} Ctrl+Z to undo"
+                            )),
+                            Task::done(Message::RefreshLyrics),
+                        ])
                     } else {
                         ().into()
                     }
@@ -925,7 +947,10 @@ impl DanceInterpreter {
 
             Message::ItemChanged(song_change) => {
                 self.data_provider.handle_item_change(song_change);
-                self.try_scroll_to_song()
+                Task::batch([
+                    self.try_scroll_to_song(),
+                    Task::done(Message::RefreshLyrics),
+                ])
             }
 
             Message::BeginSongEdit(idx, field) => {
@@ -1023,6 +1048,18 @@ impl DanceInterpreter {
                     self.song_window.backdrop = backdrop;
                     ().into()
                 }
+                SongWindowMessage::SetLyricsVisible(state) => {
+                    self.song_window.enable_lyrics = state;
+                    Task::done(Message::RefreshLyrics)
+                }
+                SongWindowMessage::SetLyricsAutoscroll(state) => {
+                    self.song_window.enable_lyric_autoscroll = state;
+                    Task::done(Message::RefreshLyrics)
+                }
+                SongWindowMessage::LyricsStepBy(delta) => {
+                    self.step_lyrics(delta);
+                    ().into()
+                }
             },
 
             Message::EnableAutoscroll(state) => {
@@ -1051,16 +1088,26 @@ impl DanceInterpreter {
                 ().into()
             }
 
+            Message::RefreshLyrics => {
+                self.refresh_lyrics_state();
+                ().into()
+            }
+
             Message::Traktor(msg) => match msg {
                 TraktorMessage::ServerMessage(msg) => {
                     self.data_provider.process_traktor_message(*msg);
                     self.run_traktor_sync_action();
 
+                    // Traktor updates can change the current song (and
+                    // deliver lyrics for it), so the lyric anchors follow.
                     if self.config_window.enable_autoscroll {
-                        self.try_scroll_to_song()
+                        Task::batch([
+                            self.try_scroll_to_song(),
+                            Task::done(Message::RefreshLyrics),
+                        ])
                     } else {
                         self.data_provider.clear_pending_scroll();
-                        ().into()
+                        Task::done(Message::RefreshLyrics)
                     }
                 }
 
@@ -1123,6 +1170,94 @@ impl DanceInterpreter {
         }
     }
 
+    /// Resolved lyrics presentation mode for the currently displayed item,
+    /// together with the item's lyrics. Split-borrow helper: the song
+    /// window stays mutable while the lyrics reference is alive.
+    fn resolve_lyrics<'a>(
+        provider: &'a DataProvider,
+        song_window: &SongWindow,
+    ) -> (LyricsViewMode, Option<&'a Lyrics>) {
+        let lyrics = provider.get_current_lyrics();
+        let mode = resolve_lyrics_mode(
+            song_window.enable_lyrics,
+            song_window.enable_lyric_autoscroll,
+            lyrics,
+            provider.get_playback_position_ms().map(|ms| ms / 1000.0),
+        );
+
+        (mode, lyrics)
+    }
+
+    /// Lyrics presentation data for the audience window and the lyrics
+    /// card: the resolved mode plus the current item's lyrics.
+    pub fn lyrics_mode(&self) -> (LyricsViewMode, Option<&Lyrics>) {
+        Self::resolve_lyrics(&self.data_provider, &self.song_window)
+    }
+
+    /// Whether the audience lyrics currently auto-scroll with Traktor —
+    /// drives the 500 ms lyric tick that re-renders the song window.
+    fn lyrics_auto_active(&self) -> bool {
+        self.lyrics_mode().0 == LyricsViewMode::SynchronizedAuto
+    }
+
+    /// Manual lyric stepping: only manual modes respond — while auto sync
+    /// is active the card controls are disabled and the shortcuts are
+    /// ignored (the operator toggles autoscroll off to take over).
+    fn step_lyrics(&mut self, delta: isize) {
+        let (mode, lyrics) = Self::resolve_lyrics(&self.data_provider, &self.song_window);
+        if !matches!(
+            mode,
+            LyricsViewMode::SynchronizedManual | LyricsViewMode::UnsynchronizedManual
+        ) {
+            return;
+        }
+
+        let line_count = lyrics.map_or(0, |lyrics| normalize_lyrics(lyrics).len());
+        self.song_window.lyrics_manual_index =
+            step_manual_index(self.song_window.lyrics_manual_index, delta, line_count);
+    }
+
+    /// Identity of the displayed item: the manual lyric anchor resets when
+    /// it changes. The Traktor source changes songs without changing the
+    /// `ItemSource` itself, so the displayed text is part of the key.
+    fn lyrics_item_key(&self) -> String {
+        let source = self.data_provider.get_current_source();
+        let Some(data) = self.data_provider.get_current_displayable_data() else {
+            return format!("{source:?}|");
+        };
+
+        format!(
+            "{source:?}|{}|{}|{}",
+            data.headline, data.subline_upper, data.subline_lower
+        )
+    }
+
+    /// Lyrics bookkeeping: resets the manual anchor on item changes and
+    /// anchors the manual line at the last auto-driven line when auto sync
+    /// drops out, so the view degrades seamlessly instead of blanking.
+    fn refresh_lyrics_state(&mut self) {
+        let key = self.lyrics_item_key();
+        if self.song_window.lyrics_item_key.as_deref() != Some(key.as_str()) {
+            self.song_window.lyrics_item_key = Some(key);
+            self.song_window.lyrics_manual_index = 0;
+            self.song_window.lyrics_auto_index = None;
+        }
+
+        let (mode, lyrics) = Self::resolve_lyrics(&self.data_provider, &self.song_window);
+        match mode {
+            LyricsViewMode::SynchronizedAuto => {
+                let lines = lyrics.map_or_else(Vec::new, normalize_lyrics);
+                let position_ms = self.data_provider.get_playback_position_ms().unwrap_or(0.0);
+                self.song_window.lyrics_auto_index = Some(current_line_index(&lines, position_ms));
+            }
+            _ => {
+                if let Some(index) = self.song_window.lyrics_auto_index.take() {
+                    self.song_window.lyrics_manual_index = index;
+                }
+            }
+        }
+    }
+
     fn close_active_dialog(&mut self) -> Task<Message> {
         if let Some(DialogState::MergeStatic { old_name, .. }) = &self.config_window.active_dialog {
             let _ = self.data_provider.rename_static(old_name, old_name);
@@ -1143,7 +1278,10 @@ impl DanceInterpreter {
             self.data_provider
                 .process_traktor_message(ServerMessage::Update(StateUpdate::Mixer(mixer_state)));
             self.run_traktor_sync_action();
-            self.try_scroll_to_song()
+            Task::batch([
+                self.try_scroll_to_song(),
+                Task::done(Message::RefreshLyrics),
+            ])
         } else {
             ().into()
         }
@@ -1261,6 +1399,12 @@ impl DanceInterpreter {
                         Key::Named(Named::ArrowLeft) => {
                             Some(Message::ItemChanged(ItemChange::Previous))
                         }
+                        Key::Named(Named::ArrowUp) => {
+                            Some(Message::SongWindow(SongWindowMessage::LyricsStepBy(-1)))
+                        }
+                        Key::Named(Named::ArrowDown) => {
+                            Some(Message::SongWindow(SongWindowMessage::LyricsStepBy(1)))
+                        }
                         Key::Named(Named::End) => Some(Message::ItemChanged(ItemChange::Blank)),
                         Key::Named(Named::F11) => Some(Message::ToggleFullscreen),
                         Key::Named(Named::F5) => Some(Message::Statics(StaticsMessage::Reload)),
@@ -1334,7 +1478,7 @@ impl DanceInterpreter {
                 ) => Some(Message::EscapePressed),
                 _ => None,
             }),
-            if self.config_window.toast.is_some() {
+            if self.config_window.toast.is_some() || self.lyrics_auto_active() {
                 time::every(Duration::from_millis(500)).map(|_| Message::Tick)
             } else {
                 Subscription::none()

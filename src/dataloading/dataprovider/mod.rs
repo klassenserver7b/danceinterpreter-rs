@@ -1,5 +1,5 @@
 use crate::dataloading::displayable_data::DisplayableData;
-use crate::dataloading::songinfo::SongInfo;
+use crate::dataloading::songinfo::{Lyrics, SongInfo};
 use crate::dataloading::staticinfo::StaticInfo;
 use crate::traktor_api;
 use crate::traktor_api::TraktorDataProvider;
@@ -143,6 +143,35 @@ impl DataProvider {
     pub fn get_current_displayable_data(&self) -> Option<DisplayableData> {
         self.displayable_for(&self.current, self.traktor_provider.get_song_info())
     }
+
+    /// Lyrics of the currently displayed item, if any (statics and the
+    /// blank display never carry lyrics).
+    pub fn get_current_lyrics(&self) -> Option<&Lyrics> {
+        match &self.current {
+            ItemSource::Playlist(i) => self
+                .playlist
+                .get(*i)
+                .and_then(|item| item.song.lyrics.as_ref()),
+            ItemSource::Other(song) => song.lyrics.as_ref(),
+            ItemSource::Traktor => self
+                .traktor_provider
+                .get_song_info()
+                .and_then(|song| song.lyrics.as_ref()),
+            ItemSource::Static(_) | ItemSource::Blank => None,
+        }
+    }
+
+    /// Live Traktor playback position of the current song in milliseconds —
+    /// only available when the current item actually resolves to the
+    /// Traktor deck.
+    pub fn get_playback_position_ms(&self) -> Option<f64> {
+        if !matches!(self.current, ItemSource::Traktor) {
+            return None;
+        }
+
+        self.traktor_provider.get_playback_position_ms()
+    }
+
     pub fn get_next_displayable_data(&self) -> Option<DisplayableData> {
         if let Some(next) = self.next.as_ref() {
             return self.displayable_for(next, self.traktor_provider.get_next_song_info());
