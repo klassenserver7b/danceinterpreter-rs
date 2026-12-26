@@ -106,6 +106,9 @@ pub struct SongWindow {
     /// SYLT autoscroll: auto-advance the highlight from the live Traktor
     /// position; manual scroll otherwise.
     pub enable_lyric_autoscroll: bool,
+    /// Word-synced emphasis: karaoke per-word highlight in the current
+    /// line; off falls back to plain line-synced rendering.
+    pub enable_lyric_word_emphasis: bool,
     /// Manual line anchor; resets on item change.
     pub lyrics_manual_index: usize,
     /// Last auto-driven current line; the manual anchor takes it over when
@@ -129,6 +132,7 @@ impl Window for SongWindow {
 
             enable_lyrics: false,
             enable_lyric_autoscroll: true,
+            enable_lyric_word_emphasis: true,
             lyrics_manual_index: 0,
             lyrics_auto_index: None,
             lyrics_item_key: None,
@@ -384,6 +388,7 @@ impl SongWindow {
         let mode = resolve_lyrics_mode(
             self.enable_lyrics,
             self.enable_lyric_autoscroll,
+            self.enable_lyric_word_emphasis,
             Some(lyrics),
             position_ms.map(|ms| ms / 1000.0),
         );

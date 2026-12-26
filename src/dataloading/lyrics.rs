@@ -48,11 +48,14 @@ pub enum LyricsViewMode {
 
 /// Presentation mode for the current item, given the operator toggles, the
 /// item's lyrics and the live Traktor position (seconds). SYLT frames with
-/// no content and empty USLT text count as "no lyrics".
+/// no content and empty USLT text count as "no lyrics". With the
+/// word-emphasis toggle off, word-synced lyrics fall back to the
+/// line-synced modes (every word-synced line carries its own `start_ms`).
 #[must_use]
 pub fn resolve_lyrics_mode(
     show_lyrics: bool,
     autoscroll: bool,
+    word_emphasis: bool,
     lyrics: Option<&Lyrics>,
     live_position_secs: Option<f64>,
 ) -> LyricsViewMode {
@@ -79,10 +82,21 @@ pub fn resolve_lyrics_mode(
         }
         Some(Lyrics::WordSynchronized { lines, .. }) if lines.is_empty() => LyricsViewMode::Off,
         Some(Lyrics::WordSynchronized { .. }) => {
-            if autoscroll && live_position_secs.is_some() {
-                LyricsViewMode::WordSynchronizedAuto
+            // Line-synced fallback for the same autoscroll/manual split;
+            // with emphasis on, the word variants mirror it.
+            let line_mode = if autoscroll && live_position_secs.is_some() {
+                LyricsViewMode::SynchronizedAuto
             } else {
-                LyricsViewMode::WordSynchronizedManual
+                LyricsViewMode::SynchronizedManual
+            };
+
+            if word_emphasis {
+                match line_mode {
+                    LyricsViewMode::SynchronizedAuto => LyricsViewMode::WordSynchronizedAuto,
+                    _ => LyricsViewMode::WordSynchronizedManual,
+                }
+            } else {
+                line_mode
             }
         }
     }
@@ -312,14 +326,15 @@ mod tests {
     fn resolves_to(
         show: bool,
         autoscroll: bool,
+        word_emphasis: bool,
         lyrics: Option<&Lyrics>,
         position: Option<f64>,
         expected: LyricsViewMode,
     ) {
         assert_eq!(
-            resolve_lyrics_mode(show, autoscroll, lyrics, position),
+            resolve_lyrics_mode(show, autoscroll, word_emphasis, lyrics, position),
             expected,
-            "for ({show}, {autoscroll}, {lyrics:?}, {position:?})"
+            "for ({show}, {autoscroll}, {word_emphasis}, {lyrics:?}, {position:?})"
         );
     }
 
@@ -331,10 +346,18 @@ mod tests {
         let sylt = sylt(vec![(0, "one".to_owned())]);
         let uslt = uslt("one\ntwo");
 
-        resolves_to(false, true, Some(&sylt), Some(10.0), LyricsViewMode::Off);
-        resolves_to(false, false, None, None, LyricsViewMode::Off);
-        resolves_to(true, true, None, Some(10.0), LyricsViewMode::Off);
         resolves_to(
+            false,
+            true,
+            true,
+            Some(&sylt),
+            Some(10.0),
+            LyricsViewMode::Off,
+        );
+        resolves_to(false, false, true, None, None, LyricsViewMode::Off);
+        resolves_to(true, true, true, None, Some(10.0), LyricsViewMode::Off);
+        resolves_to(
+            true,
             true,
             true,
             Some(&sylt),
@@ -344,6 +367,7 @@ mod tests {
         resolves_to(
             true,
             true,
+            true,
             Some(&sylt),
             None,
             LyricsViewMode::SynchronizedManual,
@@ -351,11 +375,13 @@ mod tests {
         resolves_to(
             true,
             false,
+            true,
             Some(&sylt),
             Some(10.0),
             LyricsViewMode::SynchronizedManual,
         );
         resolves_to(
+            true,
             true,
             true,
             Some(&uslt),
@@ -365,6 +391,7 @@ mod tests {
         resolves_to(
             true,
             false,
+            true,
             Some(&uslt),
             None,
             LyricsViewMode::UnsynchronizedManual,
@@ -380,15 +407,15 @@ mod tests {
         let empty_word = word_synced(Vec::new());
 
         assert_eq!(
-            resolve_lyrics_mode(true, true, Some(&empty_sylt), Some(1.0)),
+            resolve_lyrics_mode(true, true, true, Some(&empty_sylt), Some(1.0)),
             LyricsViewMode::Off
         );
         assert_eq!(
-            resolve_lyrics_mode(true, true, Some(&blank_uslt), Some(1.0)),
+            resolve_lyrics_mode(true, true, true, Some(&blank_uslt), Some(1.0)),
             LyricsViewMode::Off
         );
         assert_eq!(
-            resolve_lyrics_mode(true, true, Some(&empty_word), Some(1.0)),
+            resolve_lyrics_mode(true, true, true, Some(&empty_word), Some(1.0)),
             LyricsViewMode::Off
         );
     }
@@ -401,11 +428,13 @@ mod tests {
         resolves_to(
             true,
             true,
+            true,
             Some(&words),
             Some(1.0),
             LyricsViewMode::WordSynchronizedAuto,
         );
         resolves_to(
+            true,
             true,
             true,
             Some(&words),
@@ -415,11 +444,70 @@ mod tests {
         resolves_to(
             true,
             false,
+            true,
             Some(&words),
             Some(1.0),
             LyricsViewMode::WordSynchronizedManual,
         );
-        resolves_to(false, true, Some(&words), Some(1.0), LyricsViewMode::Off);
+        resolves_to(
+            false,
+            true,
+            true,
+            Some(&words),
+            Some(1.0),
+            LyricsViewMode::Off,
+        );
+    }
+
+    /// With the word-emphasis toggle off, word-synced lyrics fall back to
+    /// the line-synced modes (the lines carry their own `start_ms`), while
+    /// SYLT and USLT sources stay unaffected by the toggle.
+    #[test]
+    fn resolve_lyrics_mode_word_emphasis_falls_back_to_line_sync() {
+        let words = word_synced(vec![word_line(1000, "one", vec![word("one", 1000)])]);
+        let sylt = sylt(vec![(0, "one".to_owned())]);
+        let uslt = uslt("one\ntwo");
+
+        resolves_to(
+            true,
+            true,
+            false,
+            Some(&words),
+            Some(1.0),
+            LyricsViewMode::SynchronizedAuto,
+        );
+        resolves_to(
+            true,
+            true,
+            false,
+            Some(&words),
+            None,
+            LyricsViewMode::SynchronizedManual,
+        );
+        resolves_to(
+            true,
+            false,
+            false,
+            Some(&words),
+            Some(1.0),
+            LyricsViewMode::SynchronizedManual,
+        );
+        resolves_to(
+            true,
+            true,
+            false,
+            Some(&sylt),
+            Some(1.0),
+            LyricsViewMode::SynchronizedAuto,
+        );
+        resolves_to(
+            true,
+            true,
+            false,
+            Some(&uslt),
+            Some(1.0),
+            LyricsViewMode::UnsynchronizedManual,
+        );
     }
 
     /// Word-synced normalization sorts lines and each line's words stably

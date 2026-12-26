@@ -104,6 +104,7 @@ pub enum SongWindowMessage {
     SetBackdrop(Backdrop),
     SetLyricsVisible(bool),
     SetLyricsAutoscroll(bool),
+    SetLyricsWordEmphasis(bool),
     LyricsStepBy(isize),
 }
 
@@ -1056,6 +1057,10 @@ impl DanceInterpreter {
                     self.song_window.enable_lyric_autoscroll = state;
                     Task::done(Message::RefreshLyrics)
                 }
+                SongWindowMessage::SetLyricsWordEmphasis(state) => {
+                    self.song_window.enable_lyric_word_emphasis = state;
+                    Task::done(Message::RefreshLyrics)
+                }
                 SongWindowMessage::LyricsStepBy(delta) => {
                     self.step_lyrics(delta);
                     ().into()
@@ -1181,6 +1186,7 @@ impl DanceInterpreter {
         let mode = resolve_lyrics_mode(
             song_window.enable_lyrics,
             song_window.enable_lyric_autoscroll,
+            song_window.enable_lyric_word_emphasis,
             lyrics,
             provider.get_playback_position_ms().map(|ms| ms / 1000.0),
         );

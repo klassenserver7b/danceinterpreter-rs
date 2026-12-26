@@ -1,6 +1,7 @@
 //! The "Lyrics" card in the right rail: the audience display toggle, the
-//! SYLT autoscroll toggle, availability/sync status and the manual step
-//! controls for the 4-line lyric view.
+//! SYLT autoscroll toggle, the word-synced emphasis toggle,
+//! availability/sync status and the manual step controls for the 4-line
+//! lyric view.
 
 use crate::dataloading::lyrics::{LyricLine, LyricsViewMode, current_line_index, normalize_lyrics};
 use crate::dataloading::songinfo::Lyrics;
@@ -36,7 +37,12 @@ pub fn build(dance_interpreter: &DanceInterpreter) -> Element<'_, Message> {
     .spacing(8)
     .align_y(Alignment::Center);
 
-    let status = status_card(availability_label(lyrics), mode);
+    let word_fallback = matches!(lyrics, Some(Lyrics::WordSynchronized { .. }))
+        && matches!(
+            mode,
+            LyricsViewMode::SynchronizedAuto | LyricsViewMode::SynchronizedManual
+        );
+    let status = status_card(availability_label(lyrics), mode, word_fallback);
 
     let mut body = col![header, status].spacing(12);
 
@@ -52,6 +58,13 @@ pub fn build(dance_interpreter: &DanceInterpreter) -> Element<'_, Message> {
         "Follow Traktor playback",
         song_window.enable_lyric_autoscroll,
         SongWindowMessage::SetLyricsAutoscroll,
+    ));
+
+    body = body.push(toggle_row(
+        "Word-synced emphasis",
+        "Karaoke word highlight; off shows line sync",
+        song_window.enable_lyric_word_emphasis,
+        SongWindowMessage::SetLyricsWordEmphasis,
     ));
 
     body = body.push(step_controls(
@@ -81,7 +94,11 @@ fn availability_label(lyrics: Option<&Lyrics>) -> &'static str {
 
 /// LED + availability and resolved-mode summary, like the Traktor card's
 /// connection card.
-fn status_card<'a>(availability: &'static str, mode: LyricsViewMode) -> Element<'a, Message> {
+fn status_card<'a>(
+    availability: &'static str,
+    mode: LyricsViewMode,
+    word_fallback: bool,
+) -> Element<'a, Message> {
     let active = mode != LyricsViewMode::Off;
 
     let detail = if availability == "No lyrics" {
@@ -89,9 +106,19 @@ fn status_card<'a>(availability: &'static str, mode: LyricsViewMode) -> Element<
     } else {
         match mode {
             LyricsViewMode::Off => format!("{availability} \u{B7} hidden"),
-            LyricsViewMode::SynchronizedAuto => format!("{availability} \u{B7} synced to Traktor"),
+            LyricsViewMode::SynchronizedAuto => {
+                if word_fallback {
+                    "WORD \u{B7} line-synced to Traktor".to_owned()
+                } else {
+                    format!("{availability} \u{B7} synced to Traktor")
+                }
+            }
             LyricsViewMode::SynchronizedManual | LyricsViewMode::UnsynchronizedManual => {
-                format!("{availability} \u{B7} manual scroll")
+                if word_fallback {
+                    "WORD \u{B7} line-synced manual scroll".to_owned()
+                } else {
+                    format!("{availability} \u{B7} manual scroll")
+                }
             }
             LyricsViewMode::WordSynchronizedAuto => {
                 "word-synced \u{B7} synced to Traktor".to_owned()
