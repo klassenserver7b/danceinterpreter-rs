@@ -1,0 +1,5 @@
+version: '1.0'
+metadata:
+  title: 'Fixture Instrumental'
+  artist: 'Fixture Artist'
+  instrumental: true

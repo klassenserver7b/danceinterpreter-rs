@@ -1,0 +1,7 @@
+version: '1.1'
+metadata:
+  title: 'Fixture Bad Version'
+  artist: 'Fixture Artist'
+lines:
+  - text: 'Rejected for unknown version'
+    start_ms: 0

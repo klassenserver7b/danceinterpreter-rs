@@ -1,4 +1,5 @@
 use crate::async_utils::DroppingOnce;
+use crate::dataloading::lyricsfile::classify_uslt;
 use crate::dataloading::songinfo::Lyrics;
 use crate::traktor_api::model::{
     AppMessage, ConnectionResponse, InitializeRequest, ServerMessage, UpdateRequest,
@@ -205,6 +206,17 @@ impl TraktorServer {
         if !self.get_loaded_deck_files().contains(&path) {
             return StatusCode::OK;
         }
+
+        // Defensive re-classification (REQ-006): an `unsynchronized` payload
+        // may carry embedded Lyricsfile YAML or LRC text.
+        let lyrics = match lyrics {
+            Lyrics::Unsynchronized {
+                language,
+                description,
+                text,
+            } => classify_uslt(language, description, &text),
+            other => other,
+        };
 
         println!("lyrics received for \"{path}\"");
 
@@ -1078,6 +1090,25 @@ mod tests {
         })
     }
 
+    fn lyrics_body_word_synchronized() -> serde_json::Value {
+        json!({
+            "type": "wordSynchronized",
+            "language": "eng",
+            "description": "lyricsfile",
+            "lines": [
+                {
+                    "text": "Hello world",
+                    "startMs": 1200,
+                    "endMs": 2800,
+                    "words": [
+                        { "text": "Hello ", "startMs": 1200, "endMs": 1900 },
+                        { "text": "world", "startMs": 1900, "endMs": 2800 }
+                    ]
+                }
+            ]
+        })
+    }
+
     /// A POST /lyrics for a required file path emits a Lyrics message and
     /// returns 202 Accepted.
     #[tokio::test]
@@ -1143,6 +1174,163 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// A wordSynchronized upload deserializes and is forwarded with its
+    /// per-word timings intact.
+    #[tokio::test]
+    async fn lyrics_upload_word_synchronized_emits_word_lyrics_message() {
+        use crate::dataloading::songinfo::{Word, WordSynchronizedLine};
+
+        let (state, mut rx) = new_state();
+        state.lock().await.reconnect(false);
+        let session_id = state.lock().await.session_id.clone();
+        let filter = TraktorServer::routes(state);
+
+        warp::test::request()
+            .method("POST")
+            .path("/init")
+            .json(&init_body(&session_id, "/music/track.mp3"))
+            .reply(&filter)
+            .await;
+        let _ = recv_msg(&mut rx).await; // discard Connect
+
+        let res = warp::test::request()
+            .method("POST")
+            .path("/lyrics?path=/music/track.mp3")
+            .json(&lyrics_body_word_synchronized())
+            .reply(&filter)
+            .await;
+
+        assert_eq!(res.status(), 202);
+        let ServerMessage::Lyrics { path, lyrics } = recv_msg(&mut rx).await else {
+            panic!("expected Lyrics message");
+        };
+        assert_eq!(path, "/music/track.mp3");
+        let Lyrics::WordSynchronized {
+            language,
+            description,
+            lines,
+        } = lyrics
+        else {
+            panic!("expected word-synchronized lyrics");
+        };
+        assert_eq!(language, "eng");
+        assert_eq!(description, "lyricsfile");
+        assert_eq!(
+            lines,
+            vec![WordSynchronizedLine {
+                text: "Hello world".to_owned(),
+                start_ms: 1200,
+                end_ms: Some(2800),
+                words: vec![
+                    Word {
+                        text: "Hello ".to_owned(),
+                        start_ms: 1200,
+                        end_ms: Some(1900),
+                    },
+                    Word {
+                        text: "world".to_owned(),
+                        start_ms: 1900,
+                        end_ms: Some(2800),
+                    },
+                ],
+            }]
+        );
+    }
+
+    /// An `unsynchronized` upload whose text classifies as LRC is
+    /// defensively re-classified to `Synchronized` (REQ-006).
+    #[tokio::test]
+    async fn lyrics_upload_lrc_unsynchronized_is_reclassified() {
+        use crate::dataloading::songinfo::{SynchronizedLyricsType, TimestampFormat};
+
+        let (state, mut rx) = new_state();
+        state.lock().await.reconnect(false);
+        let session_id = state.lock().await.session_id.clone();
+        let filter = TraktorServer::routes(state);
+
+        warp::test::request()
+            .method("POST")
+            .path("/init")
+            .json(&init_body(&session_id, "/music/track.mp3"))
+            .reply(&filter)
+            .await;
+        let _ = recv_msg(&mut rx).await; // discard Connect
+
+        let body = json!({
+            "type": "unsynchronized",
+            "language": "eng",
+            "description": "",
+            "text": "[00:01.00]line one\n[00:02.50]line two\n"
+        });
+        let res = warp::test::request()
+            .method("POST")
+            .path("/lyrics?path=/music/track.mp3")
+            .json(&body)
+            .reply(&filter)
+            .await;
+
+        assert_eq!(res.status(), 202);
+        let ServerMessage::Lyrics { path, lyrics } = recv_msg(&mut rx).await else {
+            panic!("expected Lyrics message");
+        };
+        assert_eq!(path, "/music/track.mp3");
+        let Lyrics::Synchronized {
+            language,
+            description,
+            timestamp_format,
+            content_type,
+            content,
+        } = lyrics
+        else {
+            panic!("expected synchronized lyrics");
+        };
+        assert_eq!(language, "eng");
+        assert_eq!(description, "");
+        assert_eq!(timestamp_format, TimestampFormat::Ms);
+        assert_eq!(content_type, SynchronizedLyricsType::Lyrics);
+        assert_eq!(
+            content,
+            vec![(1000, "line one".to_owned()), (2500, "line two".to_owned()),]
+        );
+    }
+
+    /// An `unsynchronized` upload carrying embedded Lyricsfile YAML is
+    /// re-classified to `WordSynchronized`.
+    #[tokio::test]
+    async fn lyrics_upload_embedded_lyricsfile_unsynchronized_is_reclassified() {
+        let (state, mut rx) = new_state();
+        state.lock().await.reconnect(false);
+        let session_id = state.lock().await.session_id.clone();
+        let filter = TraktorServer::routes(state);
+
+        warp::test::request()
+            .method("POST")
+            .path("/init")
+            .json(&init_body(&session_id, "/music/track.mp3"))
+            .reply(&filter)
+            .await;
+        let _ = recv_msg(&mut rx).await; // discard Connect
+
+        let body = json!({
+            "type": "unsynchronized",
+            "language": "eng",
+            "description": "LYRICSFILE",
+            "text": "version: '1.0'\nmetadata:\n  language: 'en'\nlines:\n  - text: 'Hi'\n    start_ms: 10\n    words:\n      - { text: 'Hi', start_ms: 10 }\n"
+        });
+        let res = warp::test::request()
+            .method("POST")
+            .path("/lyrics?path=/music/track.mp3")
+            .json(&body)
+            .reply(&filter)
+            .await;
+
+        assert_eq!(res.status(), 202);
+        let ServerMessage::Lyrics { lyrics, .. } = recv_msg(&mut rx).await else {
+            panic!("expected Lyrics message");
+        };
+        assert!(matches!(lyrics, Lyrics::WordSynchronized { .. }));
     }
 
     /// A lyrics upload for a path that is not loaded on any deck returns 200

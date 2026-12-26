@@ -266,6 +266,71 @@ mod tests {
         assert_eq!(text, "line one\nline two");
     }
 
+    /// A wordSynchronized payload deserializes into the matching `Lyrics`
+    /// variant; optional `endMs` may be present, omitted or null.
+    #[test]
+    fn word_synchronized_lyrics_payload_converts() {
+        use crate::dataloading::songinfo::{Word, WordSynchronizedLine};
+
+        let payload: Lyrics = serde_json::from_str(
+            r#"{
+                "type": "wordSynchronized",
+                "language": "en",
+                "description": "lyricsfile",
+                "lines": [
+                    {
+                        "text": "Hello world",
+                        "startMs": 1200,
+                        "endMs": 2800,
+                        "words": [
+                            { "text": "Hello ", "startMs": 1200, "endMs": 1900 },
+                            { "text": "world", "startMs": 1900 },
+                            { "text": "!", "startMs": 2800, "endMs": null }
+                        ]
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        let Lyrics::WordSynchronized {
+            language,
+            description,
+            lines,
+        } = payload
+        else {
+            panic!("expected word-synchronized lyrics");
+        };
+
+        assert_eq!(language, "en");
+        assert_eq!(description, "lyricsfile");
+        assert_eq!(
+            lines,
+            vec![WordSynchronizedLine {
+                text: "Hello world".to_owned(),
+                start_ms: 1200,
+                end_ms: Some(2800),
+                words: vec![
+                    Word {
+                        text: "Hello ".to_owned(),
+                        start_ms: 1200,
+                        end_ms: Some(1900),
+                    },
+                    Word {
+                        text: "world".to_owned(),
+                        start_ms: 1900,
+                        end_ms: None,
+                    },
+                    Word {
+                        text: "!".to_owned(),
+                        start_ms: 2800,
+                        end_ms: None,
+                    },
+                ],
+            }]
+        );
+    }
+
     /// Raw `SYLT` numbers map onto the `id3` crate enums; unknown values fall
     /// back to the closest default instead of failing.
     #[test]

@@ -1,0 +1,7 @@
+version: '1.0'
+metadata:
+  title: 'Fixture Plain'
+  artist: 'Fixture Artist'
+plain: |
+  First plain line
+  Second plain line

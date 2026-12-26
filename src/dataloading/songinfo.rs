@@ -54,6 +54,36 @@ pub enum Lyrics {
         description: String,
         text: String,
     },
+
+    /// Word-synchronized lyrics (Lyricsfile 1.0 or embedded USLT Lyricsfile),
+    /// one timed line with per-word timing per entry.
+    WordSynchronized {
+        language: String,
+        description: String,
+        lines: Vec<WordSynchronizedLine>,
+    },
+}
+
+/// One timed lyric line of word-synchronized lyrics.
+#[derive(Deserialize, Debug, Clone, Ord, PartialOrd, Eq, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WordSynchronizedLine {
+    pub text: String,
+    pub start_ms: u32,
+    #[serde(default)]
+    pub end_ms: Option<u32>,
+    #[serde(default)]
+    pub words: Vec<Word>,
+}
+
+/// One timed word/segment within a word-synchronized lyric line.
+#[derive(Deserialize, Debug, Clone, Ord, PartialOrd, Eq, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Word {
+    pub text: String,
+    pub start_ms: u32,
+    #[serde(default)]
+    pub end_ms: Option<u32>,
 }
 
 impl From<id3::frame::SynchronisedLyrics> for Lyrics {

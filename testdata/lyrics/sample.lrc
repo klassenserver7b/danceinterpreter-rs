@@ -1,0 +1,10 @@
+[ti:Fixture Title]
+[ar:Fixture Artist]
+[al:Fixture Album]
+[by:Fixture Author]
+[offset:+500]
+[length: 02:30]
+[00:12.00][01:45.30]Chorus line
+[00:15.505]Second line
+[00:20]No fraction line
+untagged credit line is ignored

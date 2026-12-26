@@ -808,6 +808,32 @@ mod tests {
         }
     }
 
+    fn word_synchronized_lyrics() -> Lyrics {
+        use crate::dataloading::songinfo::{Word, WordSynchronizedLine};
+
+        Lyrics::WordSynchronized {
+            language: "en".to_string(),
+            description: "lyricsfile".to_string(),
+            lines: vec![WordSynchronizedLine {
+                text: "Hello world".to_string(),
+                start_ms: 1200,
+                end_ms: Some(2800),
+                words: vec![
+                    Word {
+                        text: "Hello ".to_string(),
+                        start_ms: 1200,
+                        end_ms: Some(1900),
+                    },
+                    Word {
+                        text: "world".to_string(),
+                        start_ms: 1900,
+                        end_ms: Some(2800),
+                    },
+                ],
+            }],
+        }
+    }
+
     /// Lyrics uploaded for the loaded deck's file path end up in the current
     /// song info once the next state update recomputes it.
     #[test]
@@ -855,6 +881,61 @@ mod tests {
         assert_eq!(
             provider.get_song_info().map(|song| &song.lyrics),
             Some(&Some(unsynchronized_lyrics()))
+        );
+    }
+
+    /// Pushed word-synced lyrics reach the current song info and take
+    /// precedence over a matching playlist row's fallback lyrics.
+    #[test]
+    fn word_synchronized_lyrics_for_loaded_deck_reach_song_info() {
+        let (tx, _rx) = mpsc::unbounded();
+        let mut provider = TraktorDataProvider {
+            enabled: true,
+            channel: Some(tx),
+            ..Default::default()
+        };
+
+        let playlist = vec![PlaylistItem {
+            song: SongInfo {
+                title: "Test Track".to_string(),
+                artist: "Test Artist".to_string(),
+                lyrics: Some(unsynchronized_lyrics()),
+                ..SongInfo::default()
+            },
+            played: false,
+        }];
+
+        provider.process_message(
+            ServerMessage::Connect {
+                time_offset_ms: 0,
+                initial_state: Box::new(playing_deck_state("/music/track.mp3")),
+            },
+            &playlist,
+        );
+
+        provider.process_message(
+            ServerMessage::Lyrics {
+                path: "/music/track.mp3".to_owned(),
+                lyrics: word_synchronized_lyrics(),
+            },
+            &playlist,
+        );
+
+        // Lyrics arrive asynchronously; a state update picks them up.
+        provider.process_message(
+            ServerMessage::Update(StateUpdate::Mixer(MixerState {
+                x_fader: 0.0,
+                master_volume: 0.0,
+                cue_volume: 0.0,
+                cue_mix: 0.0,
+                mic_volume: 0.0,
+            })),
+            &playlist,
+        );
+
+        assert_eq!(
+            provider.get_song_info().map(|song| &song.lyrics),
+            Some(&Some(word_synchronized_lyrics()))
         );
     }
 

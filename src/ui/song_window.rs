@@ -13,7 +13,7 @@ use crate::dataloading::lyrics::{
 use crate::ui::theme::{body_font, head_font, pad4};
 use crate::ui::widgets::EllipsisText;
 use crate::{DanceInterpreter, Message};
-use iced::advanced::text::Shaping;
+use iced::advanced::text::{Shaping, Wrapping};
 use iced::alignment::{Horizontal, Vertical};
 use iced::font::Weight;
 use iced::widget::space::horizontal;
@@ -29,8 +29,15 @@ mod colors {
     pub const MUTED_COLOR: iced::Color = color!(0x9A, 0xA9, 0x91);
     pub const NEXT_DANCE_COLOR: iced::Color = color!(0xC5, 0xD0, 0xBC);
     pub const LYRICS_DIMMED_ALPHA: f32 = 0.45;
+    /// Alpha for words in the current karaoke line that have not been
+    /// reached yet: between `LYRICS_DIMMED_ALPHA` and fully opaque.
+    pub const LYRICS_WORD_PENDING_ALPHA: f32 = 0.72;
     pub const DIMMED_TEXT: iced::Color = iced::Color {
         a: LYRICS_DIMMED_ALPHA,
+        ..TEXT_COLOR
+    };
+    pub const LYRICS_WORD_PENDING_TEXT: iced::Color = iced::Color {
+        a: LYRICS_WORD_PENDING_ALPHA,
         ..TEXT_COLOR
     };
 }
@@ -244,7 +251,14 @@ impl SongWindow {
                 header = header.push(song_block);
             }
 
-            let lyrics_area = self.lyrics_block(&presentation.lines, presentation.current, w, h);
+            let lyrics_area = self.lyrics_block(
+                &presentation.lines,
+                presentation.current,
+                presentation.mode,
+                presentation.position_ms,
+                w,
+                h,
+            );
 
             let body = col![header, lyrics_area]
                 .spacing(h / 30.0)
@@ -366,14 +380,12 @@ impl SongWindow {
         }
 
         let lyrics = state.data_provider.get_current_lyrics()?;
+        let position_ms = state.data_provider.get_playback_position_ms();
         let mode = resolve_lyrics_mode(
             self.enable_lyrics,
             self.enable_lyric_autoscroll,
             Some(lyrics),
-            state
-                .data_provider
-                .get_playback_position_ms()
-                .map(|ms| ms / 1000.0),
+            position_ms.map(|ms| ms / 1000.0),
         );
         if mode == LyricsViewMode::Off {
             return None;
@@ -387,27 +399,38 @@ impl SongWindow {
         }
 
         let current = match mode {
-            LyricsViewMode::SynchronizedAuto => current_line_index(
-                &lines,
-                state
-                    .data_provider
-                    .get_playback_position_ms()
-                    .unwrap_or(0.0),
-            ),
+            LyricsViewMode::SynchronizedAuto | LyricsViewMode::WordSynchronizedAuto => {
+                current_line_index(&lines, position_ms.unwrap_or(0.0))
+            }
             _ => self.lyrics_manual_index.min(lines.len() - 1),
         };
 
-        Some(LyricsPresentation { lines, current })
+        Some(LyricsPresentation {
+            lines,
+            current,
+            mode,
+            position_ms,
+        })
     }
 
     /// The 4-line lyrics view: last, current, next and next+1 with the
     /// current line bright and the rest dimmed, centered in the space
     /// below the compact header. Overlong lines shrink and then ellipsize
     /// to keep one visual row per lyric line.
+    ///
+    /// Karaoke rendering (REQ-008): iced 0.14's `Rich` text widget supports
+    /// per-span colours, but it has no ellipsis/truncation behaviour (it
+    /// either wraps or overflows). To keep the single-row fit, the current
+    /// row of `WordSynchronizedAuto` is therefore rendered as a row of
+    /// per-word `Text` elements at the shared `row_size`, preserving the
+    /// whitespace inside each word span; non-current rows and manual modes
+    /// keep `EllipsisText` exactly as before.
     fn lyrics_block(
         &self,
         lines: &[LyricLine],
         current: usize,
+        mode: LyricsViewMode,
+        position_ms: Option<f64>,
         w: f32,
         h: f32,
     ) -> Element<'static, Message> {
@@ -450,19 +473,47 @@ impl SongWindow {
                         .into()
                 },
                 |line| {
-                    EllipsisText::new(line.text.clone())
-                        .size(row_size)
-                        .font(body_font(Weight::Medium))
-                        .shaping(Shaping::Advanced)
-                        .width(Length::Shrink)
-                        .style(move |_| iced::widget::text::Style {
-                            color: Some(if is_current {
-                                colors::TEXT_COLOR
-                            } else {
-                                colors::DIMMED_TEXT
-                            }),
-                        })
-                        .into()
+                    if is_current
+                        && mode == LyricsViewMode::WordSynchronizedAuto
+                        && !line.words.is_empty()
+                    {
+                        let live_position = position_ms.unwrap_or(0.0);
+                        let words: Vec<Element<'static, Message>> = line
+                            .words
+                            .iter()
+                            .map(|word| {
+                                let word_color = if f64::from(word.start_ms) <= live_position {
+                                    colors::TEXT_COLOR
+                                } else {
+                                    colors::LYRICS_WORD_PENDING_TEXT
+                                };
+
+                                Text::new(word.text.clone())
+                                    .size(row_size)
+                                    .font(body_font(Weight::Medium))
+                                    .shaping(Shaping::Advanced)
+                                    .wrapping(Wrapping::None)
+                                    .color(word_color)
+                                    .into()
+                            })
+                            .collect();
+
+                        row(words).spacing(0).align_y(Vertical::Center).into()
+                    } else {
+                        EllipsisText::new(line.text.clone())
+                            .size(row_size)
+                            .font(body_font(Weight::Medium))
+                            .shaping(Shaping::Advanced)
+                            .width(Length::Shrink)
+                            .style(move |_| iced::widget::text::Style {
+                                color: Some(if is_current {
+                                    colors::TEXT_COLOR
+                                } else {
+                                    colors::DIMMED_TEXT
+                                }),
+                            })
+                            .into()
+                    }
                 },
             );
 
@@ -482,4 +533,6 @@ impl SongWindow {
 struct LyricsPresentation {
     lines: Vec<LyricLine>,
     current: usize,
+    mode: LyricsViewMode,
+    position_ms: Option<f64>,
 }

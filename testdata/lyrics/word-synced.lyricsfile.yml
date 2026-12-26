@@ -1,0 +1,22 @@
+version: '1.0'
+metadata:
+  title: 'Fixture Word Sync'
+  artist: 'Fixture Artist'
+  language: 'en'
+lines:
+  - text: 'Hello fixture world'
+    start_ms: 1200
+    end_ms: 2800
+    words:
+      - text: 'Hello '
+        start_ms: 1200
+        end_ms: 1900
+      - text: 'fixture '
+        start_ms: 1900
+        end_ms: 2400
+      - text: 'world'
+        start_ms: 2400
+        end_ms: 2800
+  - text: 'Second line carries no word timing'
+    start_ms: 4000
+    end_ms: 6000

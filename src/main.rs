@@ -1197,7 +1197,10 @@ impl DanceInterpreter {
     /// Whether the audience lyrics currently auto-scroll with Traktor —
     /// drives the 500 ms lyric tick that re-renders the song window.
     fn lyrics_auto_active(&self) -> bool {
-        self.lyrics_mode().0 == LyricsViewMode::SynchronizedAuto
+        matches!(
+            self.lyrics_mode().0,
+            LyricsViewMode::SynchronizedAuto | LyricsViewMode::WordSynchronizedAuto
+        )
     }
 
     /// Manual lyric stepping: only manual modes respond — while auto sync
@@ -1207,7 +1210,9 @@ impl DanceInterpreter {
         let (mode, lyrics) = Self::resolve_lyrics(&self.data_provider, &self.song_window);
         if !matches!(
             mode,
-            LyricsViewMode::SynchronizedManual | LyricsViewMode::UnsynchronizedManual
+            LyricsViewMode::SynchronizedManual
+                | LyricsViewMode::UnsynchronizedManual
+                | LyricsViewMode::WordSynchronizedManual
         ) {
             return;
         }
@@ -1245,7 +1250,7 @@ impl DanceInterpreter {
 
         let (mode, lyrics) = Self::resolve_lyrics(&self.data_provider, &self.song_window);
         match mode {
-            LyricsViewMode::SynchronizedAuto => {
+            LyricsViewMode::SynchronizedAuto | LyricsViewMode::WordSynchronizedAuto => {
                 let lines = lyrics.map_or_else(Vec::new, normalize_lyrics);
                 let position_ms = self.data_provider.get_playback_position_ms().unwrap_or(0.0);
                 self.song_window.lyrics_auto_index = Some(current_line_index(&lines, position_ms));

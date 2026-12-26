@@ -1,0 +1,10 @@
+version: '1.0'
+metadata:
+  title: 'Fixture Duplicate Key'
+  artist: 'Fixture Artist'
+lines:
+  - text: 'First definition'
+    start_ms: 0
+lines:
+  - text: 'Second definition'
+    start_ms: 1000

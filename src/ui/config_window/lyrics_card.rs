@@ -24,6 +24,7 @@ pub fn build(dance_interpreter: &DanceInterpreter) -> Element<'_, Message> {
         LyricsViewMode::SynchronizedAuto => "AUTO",
         LyricsViewMode::SynchronizedManual => "SYLT",
         LyricsViewMode::UnsynchronizedManual => "USLT",
+        LyricsViewMode::WordSynchronizedAuto | LyricsViewMode::WordSynchronizedManual => "WORD",
     };
 
     let header = row![
@@ -71,6 +72,7 @@ pub fn build(dance_interpreter: &DanceInterpreter) -> Element<'_, Message> {
 /// toggle (the chip communicates availability even while lyrics are off).
 fn availability_label(lyrics: Option<&Lyrics>) -> &'static str {
     match lyrics {
+        Some(Lyrics::WordSynchronized { lines, .. }) if !lines.is_empty() => "WORD",
         Some(Lyrics::Synchronized { content, .. }) if !content.is_empty() => "SYLT",
         Some(Lyrics::Unsynchronized { text, .. }) if !text.trim().is_empty() => "USLT",
         _ => "No lyrics",
@@ -91,6 +93,10 @@ fn status_card<'a>(availability: &'static str, mode: LyricsViewMode) -> Element<
             LyricsViewMode::SynchronizedManual | LyricsViewMode::UnsynchronizedManual => {
                 format!("{availability} \u{B7} manual scroll")
             }
+            LyricsViewMode::WordSynchronizedAuto => {
+                "word-synced \u{B7} synced to Traktor".to_owned()
+            }
+            LyricsViewMode::WordSynchronizedManual => "word-synced \u{B7} manual scroll".to_owned(),
         }
     };
 
@@ -153,10 +159,15 @@ fn step_controls<'a>(
 ) -> Element<'a, Message> {
     let manual = matches!(
         mode,
-        LyricsViewMode::SynchronizedManual | LyricsViewMode::UnsynchronizedManual
+        LyricsViewMode::SynchronizedManual
+            | LyricsViewMode::UnsynchronizedManual
+            | LyricsViewMode::WordSynchronizedManual
     ) && !lines.is_empty();
 
-    let current = if mode == LyricsViewMode::SynchronizedAuto {
+    let current = if matches!(
+        mode,
+        LyricsViewMode::SynchronizedAuto | LyricsViewMode::WordSynchronizedAuto
+    ) {
         current_line_index(lines, playback_position_ms.unwrap_or(0.0))
     } else {
         manual_index.min(lines.len().saturating_sub(1))

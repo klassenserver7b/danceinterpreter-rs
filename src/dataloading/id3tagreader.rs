@@ -1,3 +1,4 @@
+use crate::dataloading::lyricsfile::{classify_uslt, resolve_lyrics_for_file};
 use crate::dataloading::songinfo::{Lyrics, SongInfo};
 use iced::widget::image::Handle;
 use id3::Result;
@@ -6,7 +7,8 @@ use id3::{Tag, TagLike};
 use std::path::Path;
 
 pub fn read_song_info_from_filepath(file: impl AsRef<Path>) -> Result<SongInfo> {
-    let tag = Tag::read_from_path(file)?;
+    let path = file.as_ref();
+    let tag = Tag::read_from_path(path)?;
 
     let album_art = tag
         .pictures()
@@ -16,11 +18,14 @@ pub fn read_song_info_from_filepath(file: impl AsRef<Path>) -> Result<SongInfo> 
         .or_else(|| tag.pictures().next())
         .cloned();
 
-    // Prefer synchronized Lyrics if available, else unsynchronized or None
-    let lyrics = tag.synchronised_lyrics().next().cloned().map_or_else(
-        || tag.lyrics().next().cloned().map(Lyrics::from),
-        |sl| Some(Lyrics::from(sl)),
-    );
+    let sylt = tag.synchronised_lyrics().next().cloned().map(Lyrics::from);
+    let uslt = tag
+        .lyrics()
+        .next()
+        .map(|frame| classify_uslt(frame.lang.clone(), frame.description.clone(), &frame.text));
+
+    // Resolve sidecars and tags by sync kind/order (amended REQ-001).
+    let lyrics = resolve_lyrics_for_file(path, sylt, uslt);
 
     Ok(SongInfo::new(
         tag.track().unwrap_or_default(),

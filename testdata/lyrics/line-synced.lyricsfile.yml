@@ -1,0 +1,12 @@
+version: '1.0'
+metadata:
+  title: 'Fixture Line Sync'
+  artist: 'Fixture Artist'
+  language: 'en'
+lines:
+  - text: 'First line'
+    start_ms: 1000
+    end_ms: 2000
+  - text: 'Second line'
+    start_ms: 2500
+    end_ms: 4000

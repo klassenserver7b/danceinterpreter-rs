@@ -1,7 +1,8 @@
 {
   "dependencies": {
     "bonjour-service": "^1.4.4",
-    "music-metadata": "^13.6.5"
+    "music-metadata": "^13.6.5",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@types/bun": "latest"

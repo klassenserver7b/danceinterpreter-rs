@@ -1,8 +1,9 @@
 import {$} from "bun";
 import {parseArgs} from "util";
-import {type IAudioMetadata, LyricsContentType, parseWebStream, TimestampFormat} from "music-metadata";
+import {type IAudioMetadata, parseWebStream} from "music-metadata";
 import {exit} from "process";
 import Bonjour from 'bonjour-service'
+import {resolveLyricsSource} from "./lyrics-source";
 
 
 const bonjour = new Bonjour();
@@ -73,11 +74,12 @@ async function translatePath(path: string): Promise<string> {
     return await $`${pathTranslator} ${path}`.nothrow().quiet().text();
 }
 
-async function getMetadata(path: string): Promise<IAudioMetadata | null> {
-    const file = Bun.file(await translatePath(path));
+async function getMetadata(path: string, translatedPath?: string): Promise<IAudioMetadata | null> {
+    const localPath = translatedPath ?? await translatePath(path);
+    const file = Bun.file(localPath);
 
     if (!(await file.exists())) {
-        console.log(`Error: Translated file "${await translatePath(path)}" for ${path} does not exist`);
+        console.log(`Error: Translated file "${localPath}" for ${path} does not exist`);
         return null;
     }
 
@@ -101,52 +103,6 @@ function getCoverFrom(metadata: IAudioMetadata): Uint8Array | null {
     }
 
     return picture.data;
-}
-
-type LyricsPayload =
-    | {
-    type: "synchronized";
-    language: string;
-    description: string;
-    timestampFormat: number;
-    contentType: number;
-    content: [number, string][];
-}
-    | {
-    type: "unsynchronized";
-    language: string;
-    description: string;
-    text: string;
-};
-
-function getLyricsFrom(metadata: IAudioMetadata): LyricsPayload | null {
-    const entries = metadata.common.lyrics;
-    if (!entries?.length) return null;
-
-    // Prefer synchronized lyrics (SYLT) over plain text (USLT)
-    const synchronized = entries.find(entry => entry.syncText?.some(part => typeof part.timestamp === "number"));
-    if (synchronized) {
-        return {
-            type: "synchronized",
-            language: synchronized.language ?? "",
-            timestampFormat: synchronized.timeStampFormat ?? TimestampFormat.milliseconds,
-            contentType: synchronized.contentType ?? LyricsContentType.lyrics,
-            description: synchronized.descriptor ?? "",
-            content: synchronized.syncText
-                .filter((part): part is { text: string; timestamp: number } => typeof part.timestamp === "number")
-                .map((part): [number, string] => [part.timestamp, part.text])
-        };
-    }
-
-    const unsynchronized = entries.find(entry => entry.text?.length);
-    if (!unsynchronized?.text) return null;
-
-    return {
-        type: "unsynchronized",
-        language: unsynchronized.language ?? "",
-        description: unsynchronized.descriptor ?? "",
-        text: unsynchronized.text
-    };
 }
 
 function startProxyServer(endpoint: string) {
@@ -199,7 +155,8 @@ while (true) {
             const path = msg.data;
             console.log(`Loading metadata for ${path}`);
 
-            const metadata = await getMetadata(path);
+            const translatedPath = await translatePath(path);
+            const metadata = await getMetadata(path, translatedPath);
             if (!metadata) {
                 console.log(`Loading of ${path} failed`);
                 return;
@@ -218,7 +175,7 @@ while (true) {
                 console.log(`No cover found for ${path}`);
             }
 
-            const lyrics = getLyricsFrom(metadata);
+            const lyrics = await resolveLyricsSource(translatedPath, {metadata});
             if (lyrics) {
                 const url = URL.parse(`http://${endpoint}/lyrics`)!;
                 url.searchParams.set("path", path);

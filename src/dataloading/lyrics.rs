@@ -12,9 +12,21 @@ const GLYPH_WIDTH_RATIO: f32 = 0.55;
 /// One normalized displayable lyric line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LyricLine {
-    /// SYLT timestamp in milliseconds; `None` for USLT-derived lines.
+    /// SYLT/word-synced timestamp in milliseconds; `None` for USLT-derived
+    /// lines.
     pub timestamp_ms: Option<u32>,
     pub text: String,
+    /// Per-word timing spans for word-synchronized lines; empty for
+    /// line-synchronized and plain sources.
+    pub words: Vec<WordSpan>,
+}
+
+/// One normalized timed word span within a [`LyricLine`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WordSpan {
+    pub text: String,
+    pub start_ms: u32,
+    pub end_ms: Option<u32>,
 }
 
 /// Resolved presentation mode for the current item.
@@ -28,6 +40,10 @@ pub enum LyricsViewMode {
     SynchronizedManual,
     /// USLT only.
     UnsynchronizedManual,
+    /// Word-synced lyrics + live Traktor position + autoscroll ON.
+    WordSynchronizedAuto,
+    /// Word-synced lyrics without auto (autoscroll off or no live position).
+    WordSynchronizedManual,
 }
 
 /// Presentation mode for the current item, given the operator toggles, the
@@ -61,6 +77,14 @@ pub fn resolve_lyrics_mode(
                 LyricsViewMode::UnsynchronizedManual
             }
         }
+        Some(Lyrics::WordSynchronized { lines, .. }) if lines.is_empty() => LyricsViewMode::Off,
+        Some(Lyrics::WordSynchronized { .. }) => {
+            if autoscroll && live_position_secs.is_some() {
+                LyricsViewMode::WordSynchronizedAuto
+            } else {
+                LyricsViewMode::WordSynchronizedManual
+            }
+        }
     }
 }
 
@@ -89,6 +113,7 @@ pub fn normalize_lyrics(lyrics: &Lyrics) -> Vec<LyricLine> {
                 .map(|(timestamp, text)| LyricLine {
                     timestamp_ms: Some(convert_timestamp(timestamp, *timestamp_format)),
                     text: text.trim().to_owned(),
+                    words: Vec::new(),
                 })
                 .collect()
         }
@@ -99,8 +124,38 @@ pub fn normalize_lyrics(lyrics: &Lyrics) -> Vec<LyricLine> {
             .map(|line| LyricLine {
                 timestamp_ms: None,
                 text: line.to_owned(),
+                words: Vec::new(),
             })
             .collect(),
+        Lyrics::WordSynchronized { lines, .. } => {
+            let mut entries: Vec<_> = lines.iter().collect();
+            // Stable sort: lines with equal start timestamps keep their order.
+            entries.sort_by_key(|line| line.start_ms);
+
+            entries
+                .into_iter()
+                .filter(|line| !line.text.trim().is_empty())
+                .map(|line| {
+                    let mut words: Vec<WordSpan> = line
+                        .words
+                        .iter()
+                        .map(|word| WordSpan {
+                            text: word.text.clone(),
+                            start_ms: word.start_ms,
+                            end_ms: word.end_ms,
+                        })
+                        .collect();
+                    // Stable sort: equal-start words keep their document order.
+                    words.sort_by_key(|word| word.start_ms);
+
+                    LyricLine {
+                        timestamp_ms: Some(line.start_ms),
+                        text: line.text.trim().to_owned(),
+                        words,
+                    }
+                })
+                .collect()
+        }
     }
 }
 
@@ -180,7 +235,9 @@ pub fn fit_font_size(text: &str, base: f32, min: f32, max_width: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dataloading::songinfo::{SynchronizedLyricsType, TimestampFormat};
+    use crate::dataloading::songinfo::{
+        SynchronizedLyricsType, TimestampFormat, Word, WordSynchronizedLine,
+    };
 
     fn sylt(content: Vec<(u32, String)>) -> Lyrics {
         Lyrics::Synchronized {
@@ -210,10 +267,44 @@ mod tests {
         }
     }
 
+    fn word_synced(lines: Vec<WordSynchronizedLine>) -> Lyrics {
+        Lyrics::WordSynchronized {
+            language: "en".to_owned(),
+            description: "lyricsfile".to_owned(),
+            lines,
+        }
+    }
+
+    fn word_line(start_ms: u32, text: &str, words: Vec<Word>) -> WordSynchronizedLine {
+        WordSynchronizedLine {
+            text: text.to_owned(),
+            start_ms,
+            end_ms: None,
+            words,
+        }
+    }
+
+    fn word(text: &str, start_ms: u32) -> Word {
+        Word {
+            text: text.to_owned(),
+            start_ms,
+            end_ms: None,
+        }
+    }
+
     fn line(timestamp_ms: Option<u32>, text: &str) -> LyricLine {
         LyricLine {
             timestamp_ms,
             text: text.to_owned(),
+            words: Vec::new(),
+        }
+    }
+
+    fn word_span(text: &str, start_ms: u32, end_ms: Option<u32>) -> WordSpan {
+        WordSpan {
+            text: text.to_owned(),
+            start_ms,
+            end_ms,
         }
     }
 
@@ -280,11 +371,13 @@ mod tests {
         );
     }
 
-    /// Empty SYLT content and blank USLT text count as "no lyrics".
+    /// Empty SYLT content, blank USLT text and empty word-synced lines
+    /// count as "no lyrics".
     #[test]
     fn resolve_lyrics_mode_treats_empty_lyrics_as_none() {
         let empty_sylt = sylt(Vec::new());
         let blank_uslt = uslt("  \n  ");
+        let empty_word = word_synced(Vec::new());
 
         assert_eq!(
             resolve_lyrics_mode(true, true, Some(&empty_sylt), Some(1.0)),
@@ -294,6 +387,91 @@ mod tests {
             resolve_lyrics_mode(true, true, Some(&blank_uslt), Some(1.0)),
             LyricsViewMode::Off
         );
+        assert_eq!(
+            resolve_lyrics_mode(true, true, Some(&empty_word), Some(1.0)),
+            LyricsViewMode::Off
+        );
+    }
+
+    /// Word-synced lyrics resolve to the word modes mirroring SYLT.
+    #[test]
+    fn resolve_lyrics_mode_word_matrix() {
+        let words = word_synced(vec![word_line(1000, "one", vec![word("one", 1000)])]);
+
+        resolves_to(
+            true,
+            true,
+            Some(&words),
+            Some(1.0),
+            LyricsViewMode::WordSynchronizedAuto,
+        );
+        resolves_to(
+            true,
+            true,
+            Some(&words),
+            None,
+            LyricsViewMode::WordSynchronizedManual,
+        );
+        resolves_to(
+            true,
+            false,
+            Some(&words),
+            Some(1.0),
+            LyricsViewMode::WordSynchronizedManual,
+        );
+        resolves_to(false, true, Some(&words), Some(1.0), LyricsViewMode::Off);
+    }
+
+    /// Word-synced normalization sorts lines and each line's words stably
+    /// by start time, keeps words as parsed and leaves wordless lines with
+    /// empty spans.
+    #[test]
+    fn normalize_word_synced_sorts_lines_and_words() {
+        let lyrics = word_synced(vec![
+            word_line(5000, "second", vec![word("sec", 5200), word("ond", 5100)]),
+            word_line(1000, "first", Vec::new()),
+            word_line(
+                5000,
+                "also second",
+                vec![word("also", 5000), word("second", 5400)],
+            ),
+        ]);
+
+        let lines = normalize_lyrics(&lyrics);
+
+        assert_eq!(
+            lines,
+            vec![
+                LyricLine {
+                    timestamp_ms: Some(1000),
+                    text: "first".to_owned(),
+                    words: Vec::new(),
+                },
+                LyricLine {
+                    timestamp_ms: Some(5000),
+                    text: "second".to_owned(),
+                    words: vec![word_span("ond", 5100, None), word_span("sec", 5200, None),],
+                },
+                LyricLine {
+                    timestamp_ms: Some(5000),
+                    text: "also second".to_owned(),
+                    words: vec![
+                        word_span("also", 5000, None),
+                        word_span("second", 5400, None),
+                    ],
+                },
+            ]
+        );
+    }
+
+    /// Existing line/plain normalization yields no word spans.
+    #[test]
+    fn normalize_non_word_sources_have_no_words() {
+        let lines = normalize_lyrics(&sylt(vec![(0, "one".to_owned())]));
+        assert_eq!(lines[0].words, Vec::new());
+
+        let lines = normalize_lyrics(&uslt("one"));
+        assert_eq!(lines[0].words, Vec::new());
     }
 
     /// SYLT normalization sorts by timestamp, drops whitespace-only
