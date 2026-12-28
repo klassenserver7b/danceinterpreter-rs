@@ -7,14 +7,15 @@
 
 use crate::Window;
 use crate::dataloading::lyrics::{
-    LyricLine, LyricsViewMode, current_line_index, lyric_window, normalize_lyrics,
-    resolve_lyrics_mode, word_sync_position_ms,
+    INSTRUMENTAL_NOTES_TEXT, LyricLine, LyricsViewMode, current_line_index,
+    insert_instrumental_break, lyric_window, normalize_lyrics, resolve_lyrics_mode,
+    word_sync_position_ms,
 };
-use crate::ui::theme::{body_font, head_font, pad4};
+use crate::ui::theme::{FONT_ICON, body_font, head_font, pad4};
 use crate::{DanceInterpreter, Message};
 use iced::advanced::text::{Shaping, Wrapping};
 use iced::alignment::{Horizontal, Vertical};
-use iced::font::Weight;
+use iced::font::{Font, Weight};
 use iced::widget::space::horizontal;
 use iced::widget::text::{LineHeight, Rich, Span};
 use iced::widget::{Text, column as col, container, image, row, stack};
@@ -414,11 +415,16 @@ impl SongWindow {
             return None;
         }
 
-        let current = match mode {
+        // Auto modes splice a three-note marker into long instrumental
+        // breaks; manual modes show the lines as stored.
+        let manual_current = self.lyrics_manual_index.min(lines.len().saturating_sub(1));
+        let (lines, current) = match mode {
             LyricsViewMode::SynchronizedAuto | LyricsViewMode::WordSynchronizedAuto => {
-                current_line_index(&lines, position_ms.unwrap_or(0.0))
+                let position = position_ms.unwrap_or(0.0);
+                let current = current_line_index(&lines, position);
+                insert_instrumental_break(lines, current, position)
             }
-            _ => self.lyrics_manual_index.min(lines.len() - 1),
+            _ => (lines, manual_current),
         };
 
         Some(LyricsPresentation {
@@ -462,10 +468,20 @@ impl SongWindow {
             let is_current = row_index == 1;
 
             // Out-of-range rows keep their height with a blank.
-            let spans: Vec<Span<'static>> = line.map_or_else(
-                || vec![Span::new(" ")],
-                |line| {
-                    if is_current
+            let row: Element<'static, Message> = match line {
+                None => blank_row(row_size, max_width),
+                // Instrumental markers: three notes from the bundled icon
+                // font, so the glyph never depends on the text font.
+                Some(line) if line.text == INSTRUMENTAL_NOTES_TEXT => notes_row(
+                    row_size,
+                    if is_current {
+                        colors::TEXT_COLOR
+                    } else {
+                        colors::DIMMED_TEXT
+                    },
+                ),
+                Some(line) => {
+                    let spans: Vec<Span<'static>> = if is_current
                         && mode == LyricsViewMode::WordSynchronizedAuto
                         && !line.words.is_empty()
                     {
@@ -490,19 +506,20 @@ impl SongWindow {
                         };
 
                         vec![Span::new(line.text.clone()).color(color)]
-                    }
-                },
-            );
+                    };
 
-            block = block.push(
-                Rich::with_spans(spans)
-                    .size(row_size)
-                    .font(body_font(Weight::Medium))
-                    .wrapping(Wrapping::WordOrGlyph)
-                    .width(Length::Fixed(max_width))
-                    .align_x(Horizontal::Center)
-                    .color(colors::TEXT_COLOR),
-            );
+                    Rich::with_spans(spans)
+                        .size(row_size)
+                        .font(body_font(Weight::Medium))
+                        .wrapping(Wrapping::WordOrGlyph)
+                        .width(Length::Fixed(max_width))
+                        .align_x(Horizontal::Center)
+                        .color(colors::TEXT_COLOR)
+                        .into()
+                }
+            };
+
+            block = block.push(row);
         }
 
         container(block)
@@ -512,6 +529,35 @@ impl SongWindow {
             .align_y(Vertical::Center)
             .into()
     }
+}
+
+/// An empty lyrics row that keeps the height of a text row.
+fn blank_row(row_size: f32, max_width: f32) -> Element<'static, Message> {
+    let spans: Vec<Span<'static>> = vec![Span::new(" ")];
+    Rich::with_spans(spans)
+        .size(row_size)
+        .font(body_font(Weight::Medium))
+        .wrapping(Wrapping::WordOrGlyph)
+        .width(Length::Fixed(max_width))
+        .align_x(Horizontal::Center)
+        .color(colors::DIMMED_TEXT)
+        .into()
+}
+
+/// The instrumental marker: three notes from the bundled icon font.
+fn notes_row(row_size: f32, color: iced::Color) -> Element<'static, Message> {
+    let note = || {
+        Text::new("music_note")
+            .font(Font::with_name(FONT_ICON))
+            .shaping(Shaping::Advanced)
+            .size(row_size)
+            .color(color)
+    };
+
+    row![note(), note(), note()]
+        .spacing(row_size * 0.3)
+        .align_y(Vertical::Center)
+        .into()
 }
 
 /// Normalized lyrics ready to render for the current item.

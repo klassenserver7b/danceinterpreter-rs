@@ -11,6 +11,9 @@ pub struct LyricLine {
     /// SYLT/word-synced timestamp in milliseconds; `None` for USLT-derived
     /// lines.
     pub timestamp_ms: Option<u32>,
+    /// When the line's vocals end, when the source carries it (Lyricsfile
+    /// `end_ms`); `None` for LRC- and SYLT-derived lines.
+    pub end_ms: Option<u32>,
     pub text: String,
     /// Per-word timing spans for word-synchronized lines; empty for
     /// line-synchronized and plain sources.
@@ -122,10 +125,103 @@ pub fn word_sync_position_ms(position_ms: f64, lyrics: Option<&Lyrics>, offset_m
     }
 }
 
+/// Canonical text of an instrumental marker row: three notes.
+pub const INSTRUMENTAL_NOTES_TEXT: &str = "\u{266A} \u{266A} \u{266A}";
+/// Minimum silence between a line's vocals ending and the next line
+/// starting for the gap to count as an instrumental break.
+pub const INSTRUMENTAL_BREAK_MIN_MS: u32 = 4_000;
+/// Assumed vocal duration of a line whose source carries no end time
+/// (LRC, SYLT): a break can only start after it.
+const NOMINAL_LINE_DURATION_MS: u32 = 4_000;
+
+/// Whether a line consists solely of note glyphs (`♩ ♪ ♫ ♬`) and
+/// whitespace — the convention marking an instrumental section.
+#[must_use]
+pub fn is_instrumental_marker(text: &str) -> bool {
+    let trimmed = text.trim();
+    !trimmed.is_empty()
+        && trimmed.chars().all(|character| {
+            character.is_whitespace() || ('\u{2669}'..='\u{266C}').contains(&character)
+        })
+}
+
+/// When the vocals of `line` (starting at `start_ms`) end: the line's own
+/// end time, else its last word's end or start, else a nominal duration —
+/// never later than the next line.
+fn vocal_end_ms(line: &LyricLine, start_ms: u32, next_start_ms: u32) -> u32 {
+    line.end_ms
+        .or_else(|| {
+            line.words
+                .last()
+                .and_then(|word| word.end_ms.or(Some(word.start_ms)))
+        })
+        .unwrap_or_else(|| start_ms.saturating_add(NOMINAL_LINE_DURATION_MS))
+        .min(next_start_ms)
+}
+
+/// The instrumental break containing `position_ms`, as the index of the
+/// line after which it lies and the moment the break starts: the line's
+/// vocals must have ended at least [`INSTRUMENTAL_BREAK_MIN_MS`] before
+/// the next line starts, and the next line must not have started yet.
+#[must_use]
+pub fn instrumental_break_after(lines: &[LyricLine], position_ms: f64) -> Option<(usize, u32)> {
+    for (index, line) in lines.iter().enumerate() {
+        let (Some(start_ms), Some(next)) = (line.timestamp_ms, lines.get(index + 1)) else {
+            continue;
+        };
+        let Some(next_start_ms) = next.timestamp_ms else {
+            continue;
+        };
+
+        let break_start_ms = vocal_end_ms(line, start_ms, next_start_ms);
+        if next_start_ms.saturating_sub(break_start_ms) >= INSTRUMENTAL_BREAK_MIN_MS
+            && position_ms >= f64::from(break_start_ms)
+            && position_ms < f64::from(next_start_ms)
+        {
+            return Some((index, break_start_ms));
+        }
+    }
+
+    None
+}
+
+/// Splices a three-note marker after the current line when the live
+/// position is inside an instrumental break, returning the lines to show
+/// and the index of the (now current) marker.
+#[must_use]
+pub fn insert_instrumental_break(
+    lines: Vec<LyricLine>,
+    current: usize,
+    position_ms: f64,
+) -> (Vec<LyricLine>, usize) {
+    let Some((index, break_start_ms)) = instrumental_break_after(&lines, position_ms) else {
+        return (lines, current);
+    };
+    if index != current {
+        return (lines, current);
+    }
+
+    let break_end_ms = lines.get(index + 1).and_then(|line| line.timestamp_ms);
+    let mut lines = lines;
+    lines.insert(
+        index + 1,
+        LyricLine {
+            timestamp_ms: Some(break_start_ms),
+            end_ms: break_end_ms,
+            text: INSTRUMENTAL_NOTES_TEXT.to_owned(),
+            words: Vec::new(),
+        },
+    );
+
+    (lines, index + 1)
+}
+
 /// Normalizes lyrics into display lines: SYLT entries are sorted by
 /// timestamp, whitespace-only entries are dropped and MPEG-frame
 /// timestamps are converted to milliseconds; USLT text is split on
-/// newlines, trimmed and emptied of blank lines.
+/// newlines, trimmed and emptied of blank lines. Lines consisting only
+/// of note glyphs mark instrumental sections and become the canonical
+/// three-note motif.
 #[must_use]
 pub fn normalize_lyrics(lyrics: &Lyrics) -> Vec<LyricLine> {
     match lyrics {
@@ -144,10 +240,13 @@ pub fn normalize_lyrics(lyrics: &Lyrics) -> Vec<LyricLine> {
             entries
                 .into_iter()
                 .filter(|&(_, text)| !text.trim().is_empty())
-                .map(|(timestamp, text)| LyricLine {
-                    timestamp_ms: Some(convert_timestamp(timestamp, *timestamp_format)),
-                    text: text.trim().to_owned(),
-                    words: Vec::new(),
+                .map(|(timestamp, text)| {
+                    display_line(
+                        Some(convert_timestamp(timestamp, *timestamp_format)),
+                        None,
+                        text,
+                        Vec::new(),
+                    )
                 })
                 .collect()
         }
@@ -155,11 +254,7 @@ pub fn normalize_lyrics(lyrics: &Lyrics) -> Vec<LyricLine> {
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty())
-            .map(|line| LyricLine {
-                timestamp_ms: None,
-                text: line.to_owned(),
-                words: Vec::new(),
-            })
+            .map(|line| display_line(None, None, line, Vec::new()))
             .collect(),
         Lyrics::WordSynchronized { lines, .. } => {
             let mut entries: Vec<_> = lines.iter().collect();
@@ -182,14 +277,37 @@ pub fn normalize_lyrics(lyrics: &Lyrics) -> Vec<LyricLine> {
                     // Stable sort: equal-start words keep their document order.
                     words.sort_by_key(|word| word.start_ms);
 
-                    LyricLine {
-                        timestamp_ms: Some(line.start_ms),
-                        text: line.text.trim().to_owned(),
-                        words,
-                    }
+                    display_line(Some(line.start_ms), line.end_ms, &line.text, words)
                 })
                 .collect()
         }
+    }
+}
+
+/// One display line: a line consisting only of note glyphs marks an
+/// instrumental section and becomes the canonical three-note motif
+/// without word timing; anything else is trimmed as is.
+fn display_line(
+    timestamp_ms: Option<u32>,
+    end_ms: Option<u32>,
+    text: &str,
+    words: Vec<WordSpan>,
+) -> LyricLine {
+    let text = text.trim();
+    if is_instrumental_marker(text) {
+        return LyricLine {
+            timestamp_ms,
+            end_ms,
+            text: INSTRUMENTAL_NOTES_TEXT.to_owned(),
+            words: Vec::new(),
+        };
+    }
+
+    LyricLine {
+        timestamp_ms,
+        end_ms,
+        text: text.to_owned(),
+        words,
     }
 }
 
@@ -318,6 +436,7 @@ mod tests {
     fn line(timestamp_ms: Option<u32>, text: &str) -> LyricLine {
         LyricLine {
             timestamp_ms,
+            end_ms: None,
             text: text.to_owned(),
             words: Vec::new(),
         }
@@ -519,6 +638,88 @@ mod tests {
         );
     }
 
+    /// A line with timing but no words, for break tests.
+    fn timed(start_ms: u32, end_ms: Option<u32>, text: &str) -> LyricLine {
+        LyricLine {
+            timestamp_ms: Some(start_ms),
+            end_ms,
+            text: text.to_owned(),
+            words: Vec::new(),
+        }
+    }
+
+    /// Note-only lines (instrumental markers) are recognized regardless of
+    /// surrounding whitespace; mixed text and empty lines are not.
+    #[test]
+    fn instrumental_marker_detection() {
+        assert!(is_instrumental_marker("\u{266A}"));
+        assert!(is_instrumental_marker(" \u{266A} \u{266B} "));
+        assert!(!is_instrumental_marker("\u{266A} Yeah"));
+        assert!(!is_instrumental_marker(""));
+        assert!(!is_instrumental_marker("Yeah"));
+    }
+
+    /// Normalization turns note-only lines into the canonical three-note
+    /// motif and drops their word timing.
+    #[test]
+    fn normalize_maps_instrumental_markers() {
+        let lyrics = word_synced(vec![word_line(
+            1000,
+            "\u{266A}",
+            vec![word("\u{266A}", 1000)],
+        )]);
+
+        assert_eq!(
+            normalize_lyrics(&lyrics),
+            vec![timed(1000, None, INSTRUMENTAL_NOTES_TEXT)]
+        );
+    }
+
+    /// A long silence after a line's vocals is an instrumental break: the
+    /// marker is spliced in as the current line while the position is
+    /// inside the break, and nothing is inserted while the line is still
+    /// sung or once the next line has started.
+    #[test]
+    fn instrumental_break_is_inserted_inside_long_gaps() {
+        let lines = vec![
+            timed(0, Some(3_000), "first"),
+            timed(20_000, Some(22_000), "second"),
+        ];
+
+        assert_eq!(instrumental_break_after(&lines, 2_000.0), None);
+        assert_eq!(instrumental_break_after(&lines, 10_000.0), Some((0, 3_000)));
+        assert_eq!(instrumental_break_after(&lines, 25_000.0), None);
+
+        let (shown, current) = insert_instrumental_break(lines.clone(), 0, 10_000.0);
+        assert_eq!(shown.len(), 3);
+        assert_eq!(current, 1);
+        assert_eq!(
+            shown[1],
+            timed(3_000, Some(20_000), INSTRUMENTAL_NOTES_TEXT)
+        );
+        assert_eq!(shown[0].text, "first");
+        assert_eq!(shown[2].text, "second");
+
+        let (kept, index) = insert_instrumental_break(lines, 0, 2_000.0);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(index, 0);
+    }
+
+    /// Lines without end times (LRC, SYLT) count a break only after a
+    /// nominal vocal duration, and closely spaced lines never break.
+    #[test]
+    fn instrumental_break_without_end_times() {
+        let spaced = vec![timed(0, None, "first"), timed(20_000, None, "second")];
+        assert_eq!(instrumental_break_after(&spaced, 3_000.0), None);
+        assert_eq!(
+            instrumental_break_after(&spaced, 5_000.0),
+            Some((0, NOMINAL_LINE_DURATION_MS))
+        );
+
+        let close = vec![timed(0, None, "first"), timed(5_000, None, "second")];
+        assert_eq!(instrumental_break_after(&close, 4_500.0), None);
+    }
+
     /// The word-sync offset moves in fixed steps and clamps at both ends
     /// of its range.
     #[test]
@@ -571,16 +772,19 @@ mod tests {
             vec![
                 LyricLine {
                     timestamp_ms: Some(1000),
+                    end_ms: None,
                     text: "first".to_owned(),
                     words: Vec::new(),
                 },
                 LyricLine {
                     timestamp_ms: Some(5000),
+                    end_ms: None,
                     text: "second".to_owned(),
                     words: vec![word_span("ond", 5100, None), word_span("sec", 5200, None),],
                 },
                 LyricLine {
                     timestamp_ms: Some(5000),
+                    end_ms: None,
                     text: "also second".to_owned(),
                     words: vec![
                         word_span("also", 5000, None),
