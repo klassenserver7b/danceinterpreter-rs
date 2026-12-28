@@ -7,17 +7,16 @@
 
 use crate::Window;
 use crate::dataloading::lyrics::{
-    LyricLine, LyricsViewMode, current_line_index, fit_font_size, lyric_window, normalize_lyrics,
+    LyricLine, LyricsViewMode, current_line_index, lyric_window, normalize_lyrics,
     resolve_lyrics_mode, word_sync_position_ms,
 };
 use crate::ui::theme::{body_font, head_font, pad4};
-use crate::ui::widgets::EllipsisText;
 use crate::{DanceInterpreter, Message};
 use iced::advanced::text::{Shaping, Wrapping};
 use iced::alignment::{Horizontal, Vertical};
 use iced::font::Weight;
 use iced::widget::space::horizontal;
-use iced::widget::text::LineHeight;
+use iced::widget::text::{LineHeight, Rich, Span};
 use iced::widget::{Text, column as col, container, image, row, stack};
 use iced::{ContentFit, Element, Length, color, window};
 use strum::VariantArray;
@@ -432,16 +431,15 @@ impl SongWindow {
 
     /// The 4-line lyrics view: last, current, next and next+1 with the
     /// current line bright and the rest dimmed, centered in the space
-    /// below the compact header. Overlong lines shrink and then ellipsize
-    /// to keep one visual row per lyric line.
+    /// below the compact header. The text size is fixed (window height ×
+    /// operator scale): a line that does not fit the width wraps onto
+    /// further rows instead of rescaling the whole block (REQ-016).
     ///
-    /// Karaoke rendering (REQ-008): iced 0.14's `Rich` text widget supports
-    /// per-span colours, but it has no ellipsis/truncation behaviour (it
-    /// either wraps or overflows). To keep the single-row fit, the current
-    /// row of `WordSynchronizedAuto` is therefore rendered as a row of
-    /// per-word `Text` elements at the shared `row_size`, preserving the
-    /// whitespace inside each word span; non-current rows and manual modes
-    /// keep `EllipsisText` exactly as before.
+    /// Every row is one `Rich` text widget (iced 0.14 shapes it with
+    /// `Shaping::Advanced` and wraps at word boundaries). For the current
+    /// row of `WordSynchronizedAuto` the spans are the timed words, each
+    /// coloured by whether its `start_ms` has been reached — so the
+    /// two-tone karaoke highlight survives line breaks.
     fn lyrics_block(
         &self,
         lines: &[LyricLine],
@@ -452,26 +450,11 @@ impl SongWindow {
         h: f32,
     ) -> Element<'static, Message> {
         let scale = self.scale;
-        let base_size = h / 18.0 * scale;
-        let min_size = base_size * 0.6;
+        let row_size = h / 18.0 * scale;
         let row_gap = h / 40.0;
         let max_width = (w * 0.86).max(0.0);
 
         let window = lyric_window(lines, current);
-
-        // One size for all four rows (karaoke look): it scales with the
-        // window and shrinks towards the minimum when a visible line is
-        // long, so resizing keeps the rows in lockstep — the current line
-        // can never end up smaller than the dimmed ones. EllipsisText then
-        // guarantees the exact single-row fit per line.
-        let row_size = window
-            .iter()
-            .map(|line| {
-                line.map_or(base_size, |line| {
-                    fit_font_size(&line.text, base_size, min_size, max_width)
-                })
-            })
-            .fold(base_size, f32::min);
 
         let mut block = col![].spacing(row_gap).align_x(Horizontal::Center);
 
@@ -479,24 +462,15 @@ impl SongWindow {
             let is_current = row_index == 1;
 
             // Out-of-range rows keep their height with a blank.
-            let row: Element<'static, Message> = line.map_or_else(
-                || {
-                    Text::new(" ")
-                        .size(row_size)
-                        .font(body_font(Weight::Medium))
-                        .color(colors::DIMMED_TEXT)
-                        .width(Length::Fill)
-                        .align_x(Horizontal::Center)
-                        .into()
-                },
+            let spans: Vec<Span<'static>> = line.map_or_else(
+                || vec![Span::new(" ")],
                 |line| {
                     if is_current
                         && mode == LyricsViewMode::WordSynchronizedAuto
                         && !line.words.is_empty()
                     {
                         let live_position = position_ms.unwrap_or(0.0);
-                        let words: Vec<Element<'static, Message>> = line
-                            .words
+                        line.words
                             .iter()
                             .map(|word| {
                                 let word_color = if f64::from(word.start_ms) <= live_position {
@@ -505,36 +479,30 @@ impl SongWindow {
                                     colors::LYRICS_WORD_PENDING_TEXT
                                 };
 
-                                Text::new(word.text.clone())
-                                    .size(row_size)
-                                    .font(body_font(Weight::Medium))
-                                    .shaping(Shaping::Advanced)
-                                    .wrapping(Wrapping::None)
-                                    .color(word_color)
-                                    .into()
+                                Span::new(word.text.clone()).color(word_color)
                             })
-                            .collect();
-
-                        row(words).spacing(0).align_y(Vertical::Center).into()
+                            .collect()
                     } else {
-                        EllipsisText::new(line.text.clone())
-                            .size(row_size)
-                            .font(body_font(Weight::Medium))
-                            .shaping(Shaping::Advanced)
-                            .width(Length::Shrink)
-                            .style(move |_| iced::widget::text::Style {
-                                color: Some(if is_current {
-                                    colors::TEXT_COLOR
-                                } else {
-                                    colors::DIMMED_TEXT
-                                }),
-                            })
-                            .into()
+                        let color = if is_current {
+                            colors::TEXT_COLOR
+                        } else {
+                            colors::DIMMED_TEXT
+                        };
+
+                        vec![Span::new(line.text.clone()).color(color)]
                     }
                 },
             );
 
-            block = block.push(row);
+            block = block.push(
+                Rich::with_spans(spans)
+                    .size(row_size)
+                    .font(body_font(Weight::Medium))
+                    .wrapping(Wrapping::WordOrGlyph)
+                    .width(Length::Fixed(max_width))
+                    .align_x(Horizontal::Center)
+                    .color(colors::TEXT_COLOR),
+            );
         }
 
         container(block)

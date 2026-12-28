@@ -5,10 +5,6 @@
 
 use crate::dataloading::songinfo::{Lyrics, TimestampFormat};
 
-/// Estimated average glyph width as a fraction of the font size, used to
-/// shrink overlong audience lines before ellipsizing them.
-const GLYPH_WIDTH_RATIO: f32 = 0.55;
-
 /// One normalized displayable lyric line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LyricLine {
@@ -257,17 +253,6 @@ pub fn step_manual_index(index: usize, delta: isize, line_count: usize) -> usize
     };
 
     next.min(line_count - 1)
-}
-
-/// Heuristic font size for the lyric rows: the largest size in
-/// `[min, base]` whose estimated width fits `text` into `max_width` on a
-/// single visual row. The audience window picks one uniform size for the
-/// whole 4-line window from this; `EllipsisText` guarantees the exact
-/// per-row fit.
-#[must_use]
-pub fn fit_font_size(text: &str, base: f32, min: f32, max_width: f32) -> f32 {
-    let chars = text.chars().count().max(1) as f32;
-    (max_width / (chars * GLYPH_WIDTH_RATIO)).clamp(min, base)
 }
 
 #[cfg(test)]
@@ -719,24 +704,5 @@ mod tests {
         assert_eq!(step_manual_index(3, 0, 10), 3);
         assert_eq!(step_manual_index(3, 1, 0), 0);
         assert_eq!(step_manual_index(3, -9, 1), 0);
-    }
-
-    /// Overlong lines shrink towards the minimum size and, when even the
-    /// minimum cannot fit, are ellipsized instead of wrapping.
-    #[test]
-    fn long_lines_shrink_then_ellipsize() {
-        let long_text = "a line that keeps going and going and going";
-
-        // A short line keeps the base size.
-        let base = fit_font_size("short", 40.0, 24.0, 1000.0);
-        assert!((base - 40.0).abs() < 1e-4, "{base}");
-
-        // A medium line shrinks proportionally, staying inside [min, base].
-        let medium = fit_font_size("a slightly medium line", 40.0, 24.0, 400.0);
-        assert!((24.0..40.0).contains(&medium), "{medium}");
-
-        // A long line shrinks no further than the minimum.
-        let floored = fit_font_size(long_text, 40.0, 24.0, 300.0);
-        assert!((floored - 24.0).abs() < 1e-4, "{floored}");
     }
 }
