@@ -3,7 +3,10 @@
 //! availability/sync status and the manual step controls for the 4-line
 //! lyric view.
 
-use crate::dataloading::lyrics::{LyricLine, LyricsViewMode, current_line_index, normalize_lyrics};
+use crate::dataloading::lyrics::{
+    LyricLine, LyricsViewMode, WORD_SYNC_OFFSET_LIMIT_MS, WORD_SYNC_OFFSET_STEP_MS,
+    current_line_index, normalize_lyrics, word_sync_position_ms,
+};
 use crate::dataloading::songinfo::Lyrics;
 use crate::ui::config_window::source_tag_right;
 use crate::ui::theme::{self, text_size};
@@ -67,11 +70,16 @@ pub fn build(dance_interpreter: &DanceInterpreter) -> Element<'_, Message> {
         SongWindowMessage::SetLyricsWordEmphasis,
     ));
 
+    body = body.push(offset_controls(song_window.lyrics_word_sync_offset_ms));
+
     body = body.push(step_controls(
         mode,
         &lines,
         song_window.lyrics_manual_index,
-        dance_interpreter.data_provider.get_playback_position_ms(),
+        dance_interpreter
+            .data_provider
+            .get_playback_position_ms()
+            .map(|ms| word_sync_position_ms(ms, lyrics, song_window.lyrics_word_sync_offset_ms)),
     ));
 
     container(body)
@@ -242,4 +250,56 @@ fn step_button(icon: &str, message: Option<Message>) -> Button<'_, Message> {
     }
 
     step
+}
+
+/// Word-sync offset stepper: −/reset/+ buttons with a seconds readout.
+/// Positive values delay word-synced lyrics, negative ones advance them;
+/// the step and range come from `dataloading::lyrics`.
+fn offset_controls<'a>(offset_ms: i32) -> Element<'a, Message> {
+    let readout = if offset_ms == 0 {
+        "0.0 s".to_owned()
+    } else {
+        format!("{:+.1} s", f64::from(offset_ms) / 1000.0)
+    };
+
+    let at_min = offset_ms <= -WORD_SYNC_OFFSET_LIMIT_MS;
+    let at_max = offset_ms >= WORD_SYNC_OFFSET_LIMIT_MS;
+
+    row![
+        col![
+            text("Word sync offset")
+                .size(text_size::CAPTION)
+                .font(theme::body_font(Weight::Medium))
+                .style(theme::text_style(|tk| tk.text)),
+            text(readout)
+                .size(text_size::TINY)
+                .style(theme::text_style(|tk| tk.muted)),
+        ]
+        .spacing(3)
+        .width(Length::Fill),
+        step_button(
+            "remove",
+            (!at_min).then(|| {
+                Message::SongWindow(SongWindowMessage::LyricsWordSyncOffsetBy(
+                    -WORD_SYNC_OFFSET_STEP_MS,
+                ))
+            }),
+        ),
+        step_button(
+            "restart_alt",
+            (offset_ms != 0)
+                .then(|| Message::SongWindow(SongWindowMessage::LyricsWordSyncOffsetReset)),
+        ),
+        step_button(
+            "add",
+            (!at_max).then(|| {
+                Message::SongWindow(SongWindowMessage::LyricsWordSyncOffsetBy(
+                    WORD_SYNC_OFFSET_STEP_MS,
+                ))
+            }),
+        ),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center)
+    .into()
 }

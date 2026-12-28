@@ -102,6 +102,30 @@ pub fn resolve_lyrics_mode(
     }
 }
 
+/// Step and range of the operator word-sync offset (milliseconds).
+pub const WORD_SYNC_OFFSET_STEP_MS: i32 = 100;
+pub const WORD_SYNC_OFFSET_LIMIT_MS: i32 = 2000;
+
+/// Moves the word-sync offset by `delta_ms`, clamped to
+/// ±[`WORD_SYNC_OFFSET_LIMIT_MS`].
+#[must_use]
+pub fn step_word_sync_offset(current_ms: i32, delta_ms: i32) -> i32 {
+    current_ms
+        .saturating_add(delta_ms)
+        .clamp(-WORD_SYNC_OFFSET_LIMIT_MS, WORD_SYNC_OFFSET_LIMIT_MS)
+}
+
+/// Playback position that drives word-synced lyrics: the operator offset
+/// delays them when positive and advances them when negative. Other lyric
+/// sources are returned unchanged.
+#[must_use]
+pub fn word_sync_position_ms(position_ms: f64, lyrics: Option<&Lyrics>, offset_ms: i32) -> f64 {
+    match lyrics {
+        Some(Lyrics::WordSynchronized { .. }) => position_ms - f64::from(offset_ms),
+        _ => position_ms,
+    }
+}
+
 /// Normalizes lyrics into display lines: SYLT entries are sorted by
 /// timestamp, whitespace-only entries are dropped and MPEG-frame
 /// timestamps are converted to milliseconds; USLT text is split on
@@ -508,6 +532,36 @@ mod tests {
             Some(1.0),
             LyricsViewMode::UnsynchronizedManual,
         );
+    }
+
+    /// The word-sync offset moves in fixed steps and clamps at both ends
+    /// of its range.
+    #[test]
+    fn word_sync_offset_steps_and_clamps() {
+        assert_eq!(step_word_sync_offset(0, WORD_SYNC_OFFSET_STEP_MS), 100);
+        assert_eq!(step_word_sync_offset(300, -WORD_SYNC_OFFSET_STEP_MS), 200);
+        assert_eq!(
+            step_word_sync_offset(1_950, WORD_SYNC_OFFSET_STEP_MS),
+            WORD_SYNC_OFFSET_LIMIT_MS
+        );
+        assert_eq!(
+            step_word_sync_offset(-1_950, -WORD_SYNC_OFFSET_STEP_MS),
+            -WORD_SYNC_OFFSET_LIMIT_MS
+        );
+    }
+
+    /// A positive word-sync offset delays word-synced lyrics, a negative
+    /// one advances them, and other lyric sources ignore the offset.
+    #[test]
+    fn word_sync_position_applies_offset_only_to_word_synced() {
+        let words = word_synced(vec![word_line(1000, "one", vec![word("one", 1000)])]);
+        let sylt = sylt(vec![(0, "one".to_owned())]);
+
+        assert_eq!(word_sync_position_ms(5_000.0, Some(&words), 200), 4_800.0);
+        assert_eq!(word_sync_position_ms(5_000.0, Some(&words), -200), 5_200.0);
+        assert_eq!(word_sync_position_ms(5_000.0, Some(&words), 0), 5_000.0);
+        assert_eq!(word_sync_position_ms(5_000.0, Some(&sylt), 200), 5_000.0);
+        assert_eq!(word_sync_position_ms(5_000.0, None, 200), 5_000.0);
     }
 
     /// Word-synced normalization sorts lines and each line's words stably

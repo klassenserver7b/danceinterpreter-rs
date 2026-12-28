@@ -8,7 +8,7 @@
 use crate::Window;
 use crate::dataloading::lyrics::{
     LyricLine, LyricsViewMode, current_line_index, fit_font_size, lyric_window, normalize_lyrics,
-    resolve_lyrics_mode,
+    resolve_lyrics_mode, word_sync_position_ms,
 };
 use crate::ui::theme::{body_font, head_font, pad4};
 use crate::ui::widgets::EllipsisText;
@@ -31,7 +31,11 @@ mod colors {
     pub const LYRICS_DIMMED_ALPHA: f32 = 0.45;
     /// Alpha for words in the current karaoke line that have not been
     /// reached yet: between `LYRICS_DIMMED_ALPHA` and fully opaque.
-    pub const LYRICS_WORD_PENDING_ALPHA: f32 = 0.72;
+    pub const LYRICS_WORD_PENDING_ALPHA: f32 = 0.65;
+    /// Colour of the words in the current karaoke line that have been
+    /// reached: `TEXT_COLOR` warmed towards gold so sung and pending words
+    /// differ in hue, not only in alpha (every audience backdrop is dark).
+    pub const LYRICS_WORD_SUNG_COLOR: iced::Color = color!(0xF6, 0xD4, 0x92);
     pub const DIMMED_TEXT: iced::Color = iced::Color {
         a: LYRICS_DIMMED_ALPHA,
         ..TEXT_COLOR
@@ -109,6 +113,9 @@ pub struct SongWindow {
     /// Word-synced emphasis: karaoke per-word highlight in the current
     /// line; off falls back to plain line-synced rendering.
     pub enable_lyric_word_emphasis: bool,
+    /// Operator offset for word-synced lyrics in milliseconds: positive
+    /// delays them, negative advances them (session-only).
+    pub lyrics_word_sync_offset_ms: i32,
     /// Manual line anchor; resets on item change.
     pub lyrics_manual_index: usize,
     /// Last auto-driven current line; the manual anchor takes it over when
@@ -133,6 +140,7 @@ impl Window for SongWindow {
             enable_lyrics: false,
             enable_lyric_autoscroll: true,
             enable_lyric_word_emphasis: true,
+            lyrics_word_sync_offset_ms: 0,
             lyrics_manual_index: 0,
             lyrics_auto_index: None,
             lyrics_item_key: None,
@@ -384,7 +392,11 @@ impl SongWindow {
         }
 
         let lyrics = state.data_provider.get_current_lyrics()?;
-        let position_ms = state.data_provider.get_playback_position_ms();
+        // Word-synced lyrics follow the operator offset (REQ-015).
+        let position_ms = state
+            .data_provider
+            .get_playback_position_ms()
+            .map(|ms| word_sync_position_ms(ms, Some(lyrics), self.lyrics_word_sync_offset_ms));
         let mode = resolve_lyrics_mode(
             self.enable_lyrics,
             self.enable_lyric_autoscroll,
@@ -488,7 +500,7 @@ impl SongWindow {
                             .iter()
                             .map(|word| {
                                 let word_color = if f64::from(word.start_ms) <= live_position {
-                                    colors::TEXT_COLOR
+                                    colors::LYRICS_WORD_SUNG_COLOR
                                 } else {
                                     colors::LYRICS_WORD_PENDING_TEXT
                                 };

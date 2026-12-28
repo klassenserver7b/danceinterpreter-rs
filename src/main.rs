@@ -12,6 +12,7 @@ use crate::dataloading::dataprovider::{
 use crate::dataloading::id3tagreader::read_song_info_from_filepath;
 use crate::dataloading::lyrics::{
     LyricsViewMode, current_line_index, normalize_lyrics, resolve_lyrics_mode, step_manual_index,
+    step_word_sync_offset, word_sync_position_ms,
 };
 use crate::dataloading::m3uloader::{PlaylistLoad, load_tag_data_from_m3u};
 use crate::dataloading::songinfo::{Lyrics, SongInfo};
@@ -105,6 +106,8 @@ pub enum SongWindowMessage {
     SetLyricsVisible(bool),
     SetLyricsAutoscroll(bool),
     SetLyricsWordEmphasis(bool),
+    LyricsWordSyncOffsetBy(i32),
+    LyricsWordSyncOffsetReset,
     LyricsStepBy(isize),
 }
 
@@ -1061,6 +1064,18 @@ impl DanceInterpreter {
                     self.song_window.enable_lyric_word_emphasis = state;
                     Task::done(Message::RefreshLyrics)
                 }
+                SongWindowMessage::LyricsWordSyncOffsetBy(delta_ms) => {
+                    let offset = step_word_sync_offset(
+                        self.song_window.lyrics_word_sync_offset_ms,
+                        delta_ms,
+                    );
+                    self.song_window.lyrics_word_sync_offset_ms = offset;
+                    Task::done(Message::RefreshLyrics)
+                }
+                SongWindowMessage::LyricsWordSyncOffsetReset => {
+                    self.song_window.lyrics_word_sync_offset_ms = 0;
+                    Task::done(Message::RefreshLyrics)
+                }
                 SongWindowMessage::LyricsStepBy(delta) => {
                     self.step_lyrics(delta);
                     ().into()
@@ -1258,7 +1273,16 @@ impl DanceInterpreter {
         match mode {
             LyricsViewMode::SynchronizedAuto | LyricsViewMode::WordSynchronizedAuto => {
                 let lines = lyrics.map_or_else(Vec::new, normalize_lyrics);
-                let position_ms = self.data_provider.get_playback_position_ms().unwrap_or(0.0);
+                let position_ms = self
+                    .data_provider
+                    .get_playback_position_ms()
+                    .map_or(0.0, |ms| {
+                        word_sync_position_ms(
+                            ms,
+                            lyrics,
+                            self.song_window.lyrics_word_sync_offset_ms,
+                        )
+                    });
                 self.song_window.lyrics_auto_index = Some(current_line_index(&lines, position_ms));
             }
             _ => {
