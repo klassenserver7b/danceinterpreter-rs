@@ -8,7 +8,7 @@ authors = ["Klassenserver7b <klassenserver7bwin10@gmail.com>", "Konsl <82901383+
 
 [workspace.dependencies]
 warp = "~0.4"
-tokio = "~1.54"
+tokio = "~1.55"
 
 [dependencies]
 id3 = "~1.17"
